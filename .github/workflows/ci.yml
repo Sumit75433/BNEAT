@@ -56,3 +56,5 @@ jobs:
             -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Os -c \
             fsw/firmware/main_fsw.cpp -o /tmp/main_fsw_m7.o
           arm-none-eabi-size /tmp/main_fsw_m7.o
+
+          
