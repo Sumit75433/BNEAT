@@ -106,7 +106,7 @@ Every downlink packet is a fixed **36-byte** little-endian binary frame designed
 
 ## 6. Multi-Model AI Workflow Split
 
-Keep `BNEAT_ARCHITECTURE.md` and `comms/telemetry.py` as the frozen Interface Control Document (ICD) across your AI team:
+Keep `BNEAT_ARCHITECTURE.md` and `comms/telemetry.py` as the frozen Interface Control Document (ICD) across :
 
 1. **Physics & Aero (`sim/`):** Upgrade from 2-DOF to full 6-DOF quaternion rigid-body dynamics, fin flutter velocity solver, and 1,000-run Monte Carlo wind dispersion inside the 50 km recovery radius.
 2. **Embedded Firmware (`fsw/`):** Port `state_machine.hpp` + EKF to STM32H7 / Teensy 4.1 C++20 with DMA SPI drivers (ICM-42688-P + MS5611/BMP390 + u-blox MAX-M10S) and redundant dual-channel pyro drivers.
