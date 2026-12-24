@@ -23,7 +23,7 @@ jobs:
           pip install numpy matplotlib pytest
 
       - name: Syntax & strict warning check on C++20 FSW header
-        run: g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only fsw/state_machine.hpp
+        run: g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/state_machine.hpp
 
       - name: Run baseline SITL & 6-DOF smoke tests
         run: |
