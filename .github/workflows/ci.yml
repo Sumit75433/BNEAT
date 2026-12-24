@@ -1,4 +1,4 @@
-name: Project BNEAT — CI (SITL, Fault-Injection & C++20 Parity)
+name: Project BNEAT — Full Stack CI (SITL, Parity, HIL & ARM Cortex-M7)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  verify:
+  verify-sitl-and-hil:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +22,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install numpy matplotlib pytest
 
-      - name: Syntax & strict warning check on C++20 FSW header
-        run: g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/state_machine.hpp
+      - name: Strict C++20 header checks (FSW + Firmware Drivers)
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/state_machine.hpp
+          g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/firmware/telemetry_codec.hpp
+          g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/firmware/sx1262_lora.hpp
+          g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++-header fsw/firmware/blackbox_logger.hpp
 
       - name: Run baseline SITL & 6-DOF smoke tests
         run: |
@@ -32,3 +36,23 @@ jobs:
 
       - name: Run Phase 4 fault-injection & Python<->C++20 parity suite
         run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py
+
+      - name: Build & run Phase 5 native HIL loop
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -DBNEAT_HIL_MODE fsw/firmware/main_fsw.cpp -o /tmp/bneat_hil
+          python3 -m sitl.hil_bridge --hil-bin /tmp/bneat_hil
+
+  cross-compile-arm-m7:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM Cortex-M7 toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+
+      - name: Cross-compile FSW & firmware drivers for Cortex-M7 (Teensy 4.1 / STM32H7)
+        run: |
+          arm-none-eabi-g++ -std=c++20 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard \
+            -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Os -c \
+            fsw/firmware/main_fsw.cpp -o /tmp/main_fsw_m7.o
+          arm-none-eabi-size /tmp/main_fsw_m7.o
