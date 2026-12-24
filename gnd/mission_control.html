@@ -1,0 +1,1504 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project BNEAT — Ground Station Mission Control (BNEAT-TLM v1)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #070b14;
+      color: #e2e8f0;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .panel {
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(10, 15, 28, 0.96) 100%);
+      border: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .glow-cyan {
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.14);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b1120; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    input[type="range"] {
+      accent-color: #22d3ee;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+  <!-- Top Command Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md">
+    <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+      <div class="flex items-center gap-3">
+        <div class="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 font-mono font-bold text-sm">
+          BN
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold tracking-wide text-white">PROJECT BNEAT — MISSION CONTROL</h1>
+            <span class="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 border border-cyan-500/30">BNEAT-TLM v1 (36B)</span>
+          </div>
+          <p class="text-xs text-slate-400">866 MHz LoRa Ground Station · Mach-Gated EKF · 50 km Recovery Zone</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div id="linkBadge" class="flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-mono text-emerald-300">
+          <span id="linkDot" class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="linkBadgeText">LINK LOCK · +28.4 dB</span>
+        </div>
+        <div class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 font-mono text-xs text-slate-200">
+          T+ <span id="missionClock" class="font-bold text-cyan-300">000.00 s</span>
+        </div>
+        <div id="activeStatePill" class="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1 font-mono text-xs font-bold text-amber-300">
+          1 · ARMED
+        </div>
+      </div>
+    </div>
+
+    <!-- Playback & Stream Controls -->
+    <div class="border-t border-slate-800/70 bg-slate-900/70">
+      <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3 px-4 py-2">
+        <div class="flex items-center gap-1.5">
+          <button id="btnPlayPause" type="button" class="rounded-md bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition">
+            Play Mission
+          </button>
+          <button id="btnReset" type="button" class="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition">
+            Reset
+          </button>
+          <select id="speedSelect" aria-label="Playback speed" class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 font-mono text-xs text-slate-200">
+            <option value="1">1x</option>
+            <option value="5">5x</option>
+            <option value="10" selected>10x</option>
+            <option value="25">25x</option>
+          </select>
+        </div>
+
+        <div class="flex flex-1 min-w-[200px] items-center gap-2">
+          <span class="font-mono text-[11px] text-slate-400">FRAME</span>
+          <input id="timelineSlider" type="range" min="0" max="100" value="0" class="w-full cursor-pointer" />
+          <span id="frameCounter" class="font-mono text-[11px] text-slate-300 whitespace-nowrap">0 / 0</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 cursor-pointer hover:border-rose-500/50">
+            <input id="chkFaultCrc" type="checkbox" class="rounded accent-rose-500" />
+            <span>Inject CRC Faults</span>
+          </label>
+          <label class="flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 cursor-pointer hover:border-amber-500/50">
+            <input id="chkFaultDrop" type="checkbox" class="rounded accent-amber-500" />
+            <span>RF Loss (10%)</span>
+          </label>
+          <label class="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 cursor-pointer transition">
+            Load .tlm / .bin
+            <input id="fileInputTlm" type="file" accept=".tlm,.bin,.dat" class="hidden" />
+          </label>
+          <button id="btnExportTlm" type="button" class="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition">
+            Export .tlm
+          </button>
+          <button id="btnExportCsv" type="button" class="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition">
+            Export CSV
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toastBanner" class="fixed bottom-4 right-4 z-50 hidden rounded-lg border border-cyan-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-medium text-cyan-200 shadow-xl backdrop-blur"></div>
+
+  <!-- Main Dashboard Grid -->
+  <main class="mx-auto max-w-[1600px] space-y-4 p-4">
+    <!-- Top KPI Strip -->
+    <section class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div class="panel rounded-xl p-3 glow-cyan">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Altitude ASL</div>
+        <div id="kpiAlt" class="mt-1 font-mono text-xl font-bold text-cyan-300">0.00 km</div>
+        <div id="kpiMaxAlt" class="mt-0.5 font-mono text-[11px] text-slate-400">Peak: 0.00 km</div>
+      </div>
+      <div class="panel rounded-xl p-3">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Vertical Vel</div>
+        <div id="kpiVel" class="mt-1 font-mono text-xl font-bold text-white">0.0 m/s</div>
+        <div id="kpiMach" class="mt-0.5 font-mono text-[11px] text-amber-300">Mach 0.00</div>
+      </div>
+      <div class="panel rounded-xl p-3">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Axial Accel</div>
+        <div id="kpiAccel" class="mt-1 font-mono text-xl font-bold text-emerald-300">0.00 g</div>
+        <div id="kpiBaroGate" class="mt-0.5 font-mono text-[11px] text-slate-400">Baro: LOCKED</div>
+      </div>
+      <div class="panel rounded-xl p-3">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Downrange / Slant</div>
+        <div id="kpiDownrange" class="mt-1 font-mono text-xl font-bold text-indigo-300">0.00 km</div>
+        <div id="kpiSlant" class="mt-0.5 font-mono text-[11px] text-slate-400">Slant: 0.00 km</div>
+      </div>
+      <div class="panel rounded-xl p-3">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">LoRa 866 MHz</div>
+        <div id="kpiRxPower" class="mt-1 font-mono text-xl font-bold text-emerald-300">-85.0 dBm</div>
+        <div id="kpiMargin" class="mt-0.5 font-mono text-[11px] text-slate-400">Margin: +49.0 dB</div>
+      </div>
+      <div class="panel rounded-xl p-3">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Avionics Bus</div>
+        <div id="kpiVbat" class="mt-1 font-mono text-xl font-bold text-white">7.80 V</div>
+        <div id="kpiPktStats" class="mt-0.5 font-mono text-[11px] text-slate-400">RX: 0 · CRC Err: 0</div>
+      </div>
+    </section>
+
+    <!-- 10-State FSM Bar -->
+    <section class="panel rounded-xl p-3">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Flight State Machine (Enum 0–9)</span>
+        <div class="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span id="flagBaroGate" class="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-400">BARO_GATED: OFF</span>
+          <span id="flagS2Ign" class="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-400">S2_IGN: SAFE</span>
+          <span id="flagDrogue" class="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-400">DROGUE CH1/2: SAFE</span>
+          <span id="flagMain" class="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-400">MAIN CH1/2: SAFE</span>
+        </div>
+      </div>
+      <div id="fsmTimeline" class="grid grid-cols-2 gap-1.5 sm:grid-cols-5 lg:grid-cols-10"></div>
+    </section>
+
+    <!-- Primary Visuals: 3D Trajectory + 50 km Recovery Map -->
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- 3D Trajectory Viewer -->
+      <div class="panel rounded-xl p-3 lg:col-span-7 flex flex-col">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">3D Flight Trajectory Viewer</h2>
+            <p class="text-[11px] text-slate-400">Drag to orbit · Scroll to zoom · Color-coded by flight phase</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="camOverview" type="button" class="rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25">Overview</button>
+            <button id="camTrack" type="button" class="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Track Rocket</button>
+            <button id="camApogee" type="button" class="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700">Apogee View</button>
+          </div>
+        </div>
+        <div id="threeContainer" class="relative h-[360px] w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+          <div id="threeOverlay" class="pointer-events-none absolute left-3 top-3 z-10 rounded bg-slate-950/75 px-2.5 py-1.5 font-mono text-[11px] text-slate-300 border border-slate-800">
+            Z (Alt): <span id="ovAlt" class="text-cyan-300">0.00 km</span> · X (East): <span id="ovEast" class="text-indigo-300">0.00 km</span> · Y (North): <span id="ovNorth" class="text-indigo-300">0.00 km</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2D Recovery Zone Radar Map -->
+      <div class="panel rounded-xl p-3 lg:col-span-5 flex flex-col">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">50 km Recovery Zone GPS Plot</h2>
+            <p class="text-[11px] text-slate-400">Launch origin + ground track + isolated landing perimeter</p>
+          </div>
+          <span id="zoneStatusBadge" class="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+            IN ZONE (&lt;50 km)
+          </span>
+        </div>
+        <div class="relative h-[360px] w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+          <canvas id="recoveryCanvas" class="h-full w-full block"></canvas>
+          <div class="pointer-events-none absolute bottom-2.5 left-3 right-3 flex flex-wrap items-center justify-between gap-2 rounded bg-slate-950/80 px-2.5 py-1.5 font-mono text-[11px] text-slate-300 border border-slate-800">
+            <span>LAT: <strong id="gpsLat" class="text-cyan-300">26.912400°</strong></span>
+            <span>LON: <strong id="gpsLon" class="text-cyan-300">70.912000°</strong></span>
+            <span>AZ: <strong id="gpsAz" class="text-amber-300">062.0°</strong></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Real-Time Telemetry Charts -->
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div class="panel rounded-xl p-3">
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Altitude (km) &amp; Vertical Velocity (m/s)</h3>
+          <span class="font-mono text-[11px] text-cyan-300">Target &gt;30 km</span>
+        </div>
+        <div class="relative h-56 w-full">
+          <canvas id="chartAltVel"></canvas>
+        </div>
+      </div>
+
+      <div class="panel rounded-xl p-3">
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Mach Number &amp; Axial Acceleration (g)</h3>
+          <span class="font-mono text-[11px] text-amber-300">Transonic 0.75–1.35</span>
+        </div>
+        <div class="relative h-56 w-full">
+          <canvas id="chartMachAcc"></canvas>
+        </div>
+      </div>
+
+      <div class="panel rounded-xl p-3">
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">866 MHz LoRa Link Margin (dB)</h3>
+          <span class="font-mono text-[11px] text-emerald-300">Min OK: 15 dB</span>
+        </div>
+        <div class="relative h-56 w-full">
+          <canvas id="chartLink"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Binary Packet Decoder & CRC-16-CCITT Inspector -->
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div class="panel rounded-xl p-4 lg:col-span-7">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Live BNEAT-TLM v1 Binary Frame Inspector</h2>
+            <p class="text-[11px] text-slate-400">Struct <code class="text-cyan-300">&lt;HHIBBfffhiiHH</code> · Sync <code class="text-cyan-300">0xB4EA</code> (wire <code class="text-cyan-300">EA B4</code>) · CRC-16-CCITT (<code class="text-cyan-300">0x1021 / 0xFFFF</code>)</p>
+          </div>
+          <span id="crcBadge" class="rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-300">CRC-16 VALID</span>
+        </div>
+
+        <!-- Raw 36-byte Hex Dump -->
+        <div class="mb-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
+          <div class="mb-1 flex items-center justify-between text-[11px] font-mono text-slate-400">
+            <span>RAW 36-BYTE WIRE FRAME (LITTLE-ENDIAN)</span>
+            <button id="btnCopyHex" type="button" class="text-cyan-400 hover:text-cyan-300">Copy Hex</button>
+          </div>
+          <div id="rawHexDump" class="font-mono text-xs leading-relaxed text-cyan-200 break-all">
+            EA B4 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+          </div>
+        </div>
+
+        <!-- Decoded Field Grid -->
+        <div id="decodedFieldsGrid" class="grid grid-cols-2 gap-2 sm:grid-cols-4 font-mono text-xs"></div>
+      </div>
+
+      <!-- Manual Hex Frame Tester + Event Log -->
+      <div class="panel rounded-xl p-4 lg:col-span-5 flex flex-col gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Manual Hex Packet Decoder</h2>
+          <p class="text-[11px] text-slate-400">Paste any 36-byte hex string from <code class="text-cyan-300">comms/telemetry.py</code> or hardware UART to verify CRC-16 &amp; unpack.</p>
+          <div class="mt-2 flex gap-2">
+            <input id="manualHexInput" type="text" placeholder="EA B4 01 00 ... (72 hex chars / 36 bytes)" class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-200 focus:border-cyan-500 focus:outline-none" />
+            <button id="btnDecodeManual" type="button" class="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 transition whitespace-nowrap">
+              Decode
+            </button>
+          </div>
+          <div id="manualDecodeResult" class="mt-2 hidden rounded-md border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-300"></div>
+        </div>
+
+        <div class="flex-1 flex flex-col min-h-[160px]">
+          <div class="mb-1 flex items-center justify-between">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Mission Event &amp; Telemetry Log</h3>
+            <button id="btnClearLog" type="button" class="text-[11px] text-slate-400 hover:text-slate-200">Clear</button>
+          </div>
+          <div id="eventLog" class="flex-1 max-h-48 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] space-y-1"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. BNEAT-TLM v1 BINARY CODEC (Exact match to comms/telemetry.py)
+    //    Struct format: <HHIBBfffhiiHH (36 bytes, little-endian)
+    // =========================================================================
+    const SYNC_WORD = 0xB4EA;
+    const PACKET_SIZE = 36;
+
+    const FLIGHT_STATES = [
+      { id: 0, name: 'PAD_IDLE',       color: '#64748b' },
+      { id: 1, name: 'ARMED',          color: '#f59e0b' },
+      { id: 2, name: 'BOOST_S1',       color: '#ef4444' },
+      { id: 3, name: 'COAST_S1',       color: '#f97316' },
+      { id: 4, name: 'BOOST_S2',       color: '#f43f5e' },
+      { id: 5, name: 'COAST',          color: '#22d3ee' },
+      { id: 6, name: 'APOGEE',         color: '#a855f7' },
+      { id: 7, name: 'DROGUE_DESCENT', color: '#3b82f6' },
+      { id: 8, name: 'MAIN_DESCENT',   color: '#10b981' },
+      { id: 9, name: 'LANDED',         color: '#22c55e' }
+    ];
+
+    // Flags bitmask conventions for ground station telemetry display
+    const FLAG_BARO_GATED = 1 << 0;
+    const FLAG_S2_IGN     = 1 << 1;
+    const FLAG_DROGUE     = 1 << 2;
+    const FLAG_MAIN       = 1 << 3;
+
+    // Exact CRC-16-CCITT (poly 0x1021, init 0xFFFF, MSB-first, no final XOR)
+    function crc16Ccitt(bytes, length) {
+      let crc = 0xFFFF;
+      const len = length !== undefined ? length : bytes.length;
+      for (let i = 0; i < len; i++) {
+        crc ^= (bytes[i] << 8);
+        for (let b = 0; b < 8; b++) {
+          if (crc & 0x8000) {
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
+          } else {
+            crc = (crc << 1) & 0xFFFF;
+          }
+        }
+      }
+      return crc & 0xFFFF;
+    }
+
+    function packBneatPacket(pkt) {
+      const buf = new ArrayBuffer(PACKET_SIZE);
+      const dv = new DataView(buf);
+      const u8 = new Uint8Array(buf);
+      dv.setUint16(0, SYNC_WORD, true);
+      dv.setUint16(2, pkt.seq & 0xFFFF, true);
+      dv.setUint32(4, pkt.mission_ms >>> 0, true);
+      dv.setUint8(8, pkt.state & 0xFF);
+      dv.setUint8(9, pkt.flags & 0xFF);
+      dv.setFloat32(10, pkt.alt_m, true);
+      dv.setFloat32(14, pkt.vel_z_mps, true);
+      dv.setFloat32(18, pkt.accel_z_g, true);
+      const machScaled = Math.max(-32768, Math.min(32767, Math.round(pkt.mach * 100.0)));
+      dv.setInt16(22, machScaled, true);
+      dv.setInt32(24, Math.round(pkt.lat_deg * 1e7), true);
+      dv.setInt32(28, Math.round(pkt.lon_deg * 1e7), true);
+      dv.setUint16(32, pkt.vbat_mv & 0xFFFF, true);
+      const crc = crc16Ccitt(u8, 34);
+      dv.setUint16(34, crc, true);
+      return u8;
+    }
+
+    function unpackBneatPacket(u8) {
+      if (!u8 || u8.length !== PACKET_SIZE) {
+        return { valid: false, error: `Expected 36 bytes, got ${u8 ? u8.length : 0}` };
+      }
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const sync = dv.getUint16(0, true);
+      const rx_crc = dv.getUint16(34, true);
+      const calc_crc = crc16Ccitt(u8, 34);
+      const syncOk = sync === SYNC_WORD;
+      const crcOk = rx_crc === calc_crc;
+
+      return {
+        valid: syncOk && crcOk,
+        syncOk,
+        crcOk,
+        sync,
+        seq: dv.getUint16(2, true),
+        mission_ms: dv.getUint32(4, true),
+        state: dv.getUint8(8),
+        flags: dv.getUint8(9),
+        alt_m: dv.getFloat32(10, true),
+        vel_z_mps: dv.getFloat32(14, true),
+        accel_z_g: dv.getFloat32(18, true),
+        mach: dv.getInt16(22, true) / 100.0,
+        lat_deg: dv.getInt32(24, true) / 1e7,
+        lon_deg: dv.getInt32(28, true) / 1e7,
+        vbat_mv: dv.getUint16(32, true),
+        rx_crc,
+        calc_crc,
+        raw: new Uint8Array(u8)
+      };
+    }
+
+    function bytesToHex(u8) {
+      return Array.from(u8).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+    }
+
+    function hexToBytes(hexStr) {
+      const clean = hexStr.replace(/[^0-9a-fA-F]/g, '');
+      if (clean.length % 2 !== 0) return null;
+      const out = new Uint8Array(clean.length / 2);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+      }
+      return out;
+    }
+
+    // Exact LoRa link budget from comms/telemetry.py
+    function computeLinkBudget(slantRangeKm) {
+      const rKm = Math.max(0.05, slantRangeKm);
+      const freqMhz = 866.0;
+      const txPowerDbm = 22.0;
+      const txGainDbi = 2.0;
+      const rxGainDbi = 9.0;
+      const cableLossesDb = 3.0;
+      const rxSensitivityDbm = -134.0;
+      const fsplDb = 32.44 + 20.0 * Math.log10(rKm) + 20.0 * Math.log10(freqMhz);
+      const rxPowerDbm = txPowerDbm + txGainDbi + rxGainDbi - cableLossesDb - fsplDb;
+      const fadeMarginDb = rxPowerDbm - rxSensitivityDbm;
+      return {
+        fsplDb,
+        rxPowerDbm,
+        fadeMarginDb,
+        linkOk: fadeMarginDb >= 15.0
+      };
+    }
+
+    // =========================================================================
+    // 2. REALISTIC TWO-STAGE BNEAT FLIGHT GENERATOR (Packs real 36-byte frames)
+    // =========================================================================
+    const LAUNCH_LAT = 26.9124;
+    const LAUNCH_LON = 70.9120;
+    const METERS_PER_DEG_LAT = 111132.0;
+    const METERS_PER_DEG_LON = 111320.0 * Math.cos(LAUNCH_LAT * Math.PI / 180.0);
+
+    function speedOfSound(altM) {
+      if (altM < 11000) return 340.3 - 0.00405 * altM;
+      if (altM < 20000) return 295.1;
+      if (altM < 32000) return 295.1 + 0.00065 * (altM - 20000);
+      return 303.0 + 0.0014 * Math.min(altM - 32000, 15000);
+    }
+
+    function generateNominalMissionFrames() {
+      const frames = [];
+      const dt = 0.5; // 2 Hz telemetry downlink stream
+      let t = 0.0;
+      let alt = 0.0;
+      let vz = 0.0;
+      let vx = 0.0; // East m/s
+      let vy = 0.0; // North m/s
+      let x = 0.0;
+      let y = 0.0;
+      let seq = 0;
+      let state = 1; // ARMED
+      let vbat = 7840;
+      let az_g = 0.0;
+      let s2Fired = false;
+      let drogueFired = false;
+      let mainFired = false;
+
+      // Launch azimuth ~62 deg ENE
+      const azRad = 62.0 * Math.PI / 180.0;
+      const sinAz = Math.sin(azRad);
+      const cosAz = Math.cos(azRad);
+
+      for (let step = 0; step < 900; step++) {
+        let flags = 0;
+        let g = 9.80665 * Math.pow(6371000 / (6371000 + alt), 2);
+        const rho = 1.225 * Math.exp(-alt / 7200.0);
+        const aSound = speedOfSound(alt);
+        const speed = Math.hypot(vx, vy, vz);
+        const mach = speed / aSound;
+
+        // State machine progression
+        if (t < 2.0) {
+          state = 1; // ARMED
+          az_g = 0.0;
+        } else if (t < 6.5) {
+          state = 2; // BOOST_S1 (4.5 s booster burn)
+          const thrustAcc = 138.0 - 3.5 * (t - 2.0);
+          const dragAcc = (0.5 * rho * speed * speed * 0.42 * 0.014) / 34.0;
+          const netZ = thrustAcc * 0.985 - dragAcc - g;
+          const netH = thrustAcc * 0.145;
+          vz += netZ * dt;
+          vx += netH * sinAz * dt;
+          vy += netH * cosAz * dt;
+          az_g = (thrustAcc - dragAcc) / 9.80665;
+        } else if (t < 9.5) {
+          state = 3; // COAST_S1 (3.0 s interstage coast)
+          const dragAcc = (0.5 * rho * speed * speed * 0.35 * 0.012) / 20.0;
+          const dragZ = speed > 0 ? dragAcc * (vz / speed) : 0;
+          const dragX = speed > 0 ? dragAcc * (vx / speed) : 0;
+          const dragY = speed > 0 ? dragAcc * (vy / speed) : 0;
+          vz += (-g - dragZ) * dt;
+          vx += (-dragX) * dt;
+          vy += (-dragY) * dt;
+          az_g = -dragZ / 9.80665;
+        } else if (t < 15.0) {
+          state = 4; // BOOST_S2 (5.5 s sustainer burn -> Mach ~4.7)
+          s2Fired = true;
+          const thrustAcc = 176.0 + 4.0 * (t - 9.5);
+          const dragAcc = (0.5 * rho * speed * speed * 0.30 * 0.0085) / 14.0;
+          const netZ = thrustAcc * 0.975 - dragAcc - g;
+          const netH = thrustAcc * 0.155;
+          vz += netZ * dt;
+          vx += netH * sinAz * dt;
+          vy += netH * cosAz * dt;
+          az_g = (thrustAcc - dragAcc) / 9.80665;
+        } else if (vz > 0 && !drogueFired) {
+          state = 5; // COAST to apogee (~44.9 km)
+          const dragAcc = (0.5 * rho * speed * speed * 0.28 * 0.0085) / 10.5;
+          const dragZ = speed > 0 ? dragAcc * (vz / speed) : 0;
+          const dragX = speed > 0 ? dragAcc * (vx / speed) : 0;
+          const dragY = speed > 0 ? dragAcc * (vy / speed) : 0;
+          vz += (-g - dragZ) * dt;
+          vx += (-dragX) * dt;
+          vy += (-dragY) * dt;
+          az_g = -dragZ / 9.80665;
+        } else if (!drogueFired) {
+          state = 6; // APOGEE
+          drogueFired = true;
+          vz = -1.5;
+          az_g = 0.0;
+        } else if (alt > 500.0) {
+          state = 7; // DROGUE_DESCENT
+          // Terminal velocity under drogue increases with altitude (thinner air)
+          const vTerm = -Math.min(185.0, 28.0 / Math.sqrt(Math.max(rho / 1.225, 0.003)));
+          vz += (vTerm - vz) * Math.min(1.0, 0.35 * dt);
+          // Stratospheric jet stream drift (10-16 km)
+          const windEast = (alt > 9000 && alt < 17000) ? 26.0 : 8.5;
+          const windNorth = (alt > 9000 && alt < 17000) ? 10.0 : 3.0;
+          vx += (windEast - vx) * 0.25 * dt;
+          vy += (windNorth - vy) * 0.25 * dt;
+          az_g = 1.0 + (vTerm - vz) * 0.02;
+        } else if (alt > 0.5) {
+          state = 8; // MAIN_DESCENT
+          mainFired = true;
+          const vMain = -6.8;
+          vz += (vMain - vz) * Math.min(1.0, 1.4 * dt);
+          vx += (5.0 - vx) * 0.6 * dt;
+          vy += (2.0 - vy) * 0.6 * dt;
+          az_g = 1.0 + Math.abs(vMain - vz) * 0.08;
+        } else {
+          state = 9; // LANDED
+          alt = 0.0;
+          vz = 0.0;
+          vx = 0.0;
+          vy = 0.0;
+          az_g = 1.0;
+        }
+
+        alt = Math.max(0.0, alt + vz * dt);
+        x += vx * dt;
+        y += vy * dt;
+
+        // Barometer gating rule: alt > 20 km OR Mach 0.75..1.35
+        const curMach = Math.hypot(vx, vy, vz) / speedOfSound(alt);
+        if (alt > 20000 || (curMach >= 0.75 && curMach <= 1.35)) flags |= FLAG_BARO_GATED;
+        if (s2Fired) flags |= FLAG_S2_IGN;
+        if (drogueFired) flags |= FLAG_DROGUE;
+        if (mainFired) flags |= FLAG_MAIN;
+
+        vbat = Math.max(7100, Math.round(7840 - t * 0.85 - (s2Fired ? 35 : 0) - (drogueFired ? 25 : 0) - (mainFired ? 25 : 0)));
+
+        const lat_deg = LAUNCH_LAT + (y / METERS_PER_DEG_LAT);
+        const lon_deg = LAUNCH_LON + (x / METERS_PER_DEG_LON);
+
+        const rawBytes = packBneatPacket({
+          seq,
+          mission_ms: Math.round(t * 1000),
+          state,
+          flags,
+          alt_m: alt,
+          vel_z_mps: vz,
+          accel_z_g: az_g,
+          mach: curMach,
+          lat_deg,
+          lon_deg,
+          vbat_mv: vbat
+        });
+
+        frames.push(rawBytes);
+        seq++;
+        t += dt;
+
+        if (state === 9 && step > 30 && frames.length > 0) {
+          // Record 6 landed frames then stop
+          const landedCount = frames.slice(-6).filter(f => f[8] === 9).length;
+          if (landedCount >= 6) break;
+        }
+      }
+      return frames;
+    }
+
+    // =========================================================================
+    // 3. APPLICATION STATE
+    // =========================================================================
+    const appState = {
+      rawFrames: [],
+      decoded: [],
+      currentIndex: 0,
+      isPlaying: false,
+      speed: 10,
+      timerId: null,
+      cameraMode: 'overview',
+      crcErrors: 0,
+      droppedPackets: 0,
+      peakAltM: 0,
+      lastLoggedState: -1
+    };
+
+    // =========================================================================
+    // 4. DOM REFERENCES
+    // =========================================================================
+    const els = {
+      btnPlayPause: document.getElementById('btnPlayPause'),
+      btnReset: document.getElementById('btnReset'),
+      speedSelect: document.getElementById('speedSelect'),
+      timelineSlider: document.getElementById('timelineSlider'),
+      frameCounter: document.getElementById('frameCounter'),
+      chkFaultCrc: document.getElementById('chkFaultCrc'),
+      chkFaultDrop: document.getElementById('chkFaultDrop'),
+      fileInputTlm: document.getElementById('fileInputTlm'),
+      btnExportTlm: document.getElementById('btnExportTlm'),
+      btnExportCsv: document.getElementById('btnExportCsv'),
+      missionClock: document.getElementById('missionClock'),
+      activeStatePill: document.getElementById('activeStatePill'),
+      linkBadge: document.getElementById('linkBadge'),
+      linkDot: document.getElementById('linkDot'),
+      linkBadgeText: document.getElementById('linkBadgeText'),
+      kpiAlt: document.getElementById('kpiAlt'),
+      kpiMaxAlt: document.getElementById('kpiMaxAlt'),
+      kpiVel: document.getElementById('kpiVel'),
+      kpiMach: document.getElementById('kpiMach'),
+      kpiAccel: document.getElementById('kpiAccel'),
+      kpiBaroGate: document.getElementById('kpiBaroGate'),
+      kpiDownrange: document.getElementById('kpiDownrange'),
+      kpiSlant: document.getElementById('kpiSlant'),
+      kpiRxPower: document.getElementById('kpiRxPower'),
+      kpiMargin: document.getElementById('kpiMargin'),
+      kpiVbat: document.getElementById('kpiVbat'),
+      kpiPktStats: document.getElementById('kpiPktStats'),
+      fsmTimeline: document.getElementById('fsmTimeline'),
+      flagBaroGate: document.getElementById('flagBaroGate'),
+      flagS2Ign: document.getElementById('flagS2Ign'),
+      flagDrogue: document.getElementById('flagDrogue'),
+      flagMain: document.getElementById('flagMain'),
+      ovAlt: document.getElementById('ovAlt'),
+      ovEast: document.getElementById('ovEast'),
+      ovNorth: document.getElementById('ovNorth'),
+      gpsLat: document.getElementById('gpsLat'),
+      gpsLon: document.getElementById('gpsLon'),
+      gpsAz: document.getElementById('gpsAz'),
+      zoneStatusBadge: document.getElementById('zoneStatusBadge'),
+      rawHexDump: document.getElementById('rawHexDump'),
+      crcBadge: document.getElementById('crcBadge'),
+      decodedFieldsGrid: document.getElementById('decodedFieldsGrid'),
+      manualHexInput: document.getElementById('manualHexInput'),
+      btnDecodeManual: document.getElementById('btnDecodeManual'),
+      manualDecodeResult: document.getElementById('manualDecodeResult'),
+      btnCopyHex: document.getElementById('btnCopyHex'),
+      eventLog: document.getElementById('eventLog'),
+      btnClearLog: document.getElementById('btnClearLog'),
+      camOverview: document.getElementById('camOverview'),
+      camTrack: document.getElementById('camTrack'),
+      camApogee: document.getElementById('camApogee'),
+      toastBanner: document.getElementById('toastBanner')
+    };
+
+    function showToast(msg) {
+      els.toastBanner.textContent = msg;
+      els.toastBanner.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => els.toastBanner.classList.add('hidden'), 3000);
+    }
+
+    function appendLog(msg, level = 'info') {
+      const colors = {
+        info: 'text-slate-300',
+        state: 'text-cyan-300',
+        warn: 'text-amber-300',
+        error: 'text-rose-400',
+        ok: 'text-emerald-300'
+      };
+      const row = document.createElement('div');
+      row.className = colors[level] || colors.info;
+      row.textContent = msg;
+      els.eventLog.prepend(row);
+      while (els.eventLog.children.length > 80) {
+        els.eventLog.removeChild(els.eventLog.lastChild);
+      }
+    }
+
+    // =========================================================================
+    // 5. THREE.JS 3D TRAJECTORY VIEWER (With safe fallback if WebGL blocked)
+    // =========================================================================
+    let threeCtx = null;
+
+    function initThreeViewer() {
+      const container = document.getElementById('threeContainer');
+      if (!window.THREE || !container) return;
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch (err) {
+        const fb = document.createElement('div');
+        fb.className = 'flex h-full items-center justify-center text-xs text-slate-400 font-mono';
+        fb.textContent = '3D WebGL unavailable in this preview — use 2D Recovery Plot & Charts.';
+        container.appendChild(fb);
+        return;
+      }
+
+      const w = container.clientWidth || 640;
+      const h = container.clientHeight || 360;
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050914);
+
+      const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
+      // Scale: 1 scene unit = 1 km. Y = Up (Altitude), X = East, Z = -North
+      const orbit = { theta: 0.72, phi: 1.05, radius: 72, target: new THREE.Vector3(6, 16, -4) };
+
+      // Ground grid (100 km x 100 km, 5 km cells)
+      const grid = new THREE.GridHelper(100, 20, 0x1e293b, 0x0f172a);
+      scene.add(grid);
+
+      // 50 km isolated recovery perimeter ring
+      const ringGeo = new THREE.RingGeometry(49.7, 50.0, 96);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.55 });
+      const ring50 = new THREE.Mesh(ringGeo, ringMat);
+      ring50.rotation.x = -Math.PI / 2;
+      ring50.position.y = 0.05;
+      scene.add(ring50);
+
+      // 30 km target altitude reference plane ring
+      const alt30Geo = new THREE.RingGeometry(19.8, 20.0, 64);
+      const alt30Mat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.25 });
+      const alt30Ring = new THREE.Mesh(alt30Geo, alt30Mat);
+      alt30Ring.rotation.x = -Math.PI / 2;
+      alt30Ring.position.y = 30.0;
+      scene.add(alt30Ring);
+
+      // Launch pad marker
+      const padMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.6, 0.8, 0.3, 16),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+      );
+      scene.add(padMesh);
+
+      // Live rocket marker
+      const rocketGroup = new THREE.Group();
+      const bodyMesh = new THREE.Mesh(
+        new THREE.ConeGeometry(0.55, 2.2, 12),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+      );
+      rocketGroup.add(bodyMesh);
+      const haloMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1.1, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.25 })
+      );
+      rocketGroup.add(haloMesh);
+      scene.add(rocketGroup);
+
+      // Full ghost trajectory + active colored trajectory
+      const ghostMat = new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.45 });
+      const ghostLine = new THREE.Line(new THREE.BufferGeometry(), ghostMat);
+      scene.add(ghostLine);
+
+      const activeMat = new THREE.LineBasicMaterial({ vertexColors: true, linewidth: 2 });
+      const activeLine = new THREE.Line(new THREE.BufferGeometry(), activeMat);
+      scene.add(activeLine);
+
+      // Ground shadow projection line
+      const shadowMat = new THREE.LineBasicMaterial({ color: 0x6366f1, transparent: true, opacity: 0.5 });
+      const shadowLine = new THREE.Line(new THREE.BufferGeometry(), shadowMat);
+      scene.add(shadowLine);
+
+      // Mouse drag orbit controls
+      let isDragging = false;
+      let lastX = 0, lastY = 0;
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { isDragging = false; });
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        orbit.theta -= dx * 0.006;
+        orbit.phi = Math.max(0.15, Math.min(Math.PI / 2 - 0.04, orbit.phi - dy * 0.006));
+      });
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.radius = Math.max(12, Math.min(160, orbit.radius + e.deltaY * 0.05));
+      }, { passive: false });
+
+      function updateCamera() {
+        camera.position.x = orbit.target.x + orbit.radius * Math.sin(orbit.phi) * Math.cos(orbit.theta);
+        camera.position.y = orbit.target.y + orbit.radius * Math.cos(orbit.phi);
+        camera.position.z = orbit.target.z + orbit.radius * Math.sin(orbit.phi) * Math.sin(orbit.theta);
+        camera.lookAt(orbit.target);
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        updateCamera();
+        renderer.render(scene, camera);
+      }
+      animate();
+
+      window.addEventListener('resize', () => {
+        const nw = container.clientWidth;
+        const nh = container.clientHeight;
+        if (nw > 0 && nh > 0) {
+          camera.aspect = nw / nh;
+          camera.updateProjectionMatrix();
+          renderer.setSize(nw, nh);
+        }
+      });
+
+      threeCtx = { scene, camera, renderer, orbit, rocketGroup, ghostLine, activeLine, shadowLine };
+    }
+
+    function packetToLocalKm(p) {
+      const eastKm = ((p.lon_deg - LAUNCH_LON) * METERS_PER_DEG_LON) / 1000.0;
+      const northKm = ((p.lat_deg - LAUNCH_LAT) * METERS_PER_DEG_LAT) / 1000.0;
+      const altKm = p.alt_m / 1000.0;
+      return { eastKm, northKm, altKm };
+    }
+
+    function updateThreeTrajectory(idx) {
+      if (!threeCtx || appState.decoded.length === 0) return;
+
+      // Update ghost path once per mission load
+      if (threeCtx._loadedLen !== appState.decoded.length) {
+        const ghostPts = appState.decoded.map(p => {
+          const { eastKm, northKm, altKm } = packetToLocalKm(p);
+          return new THREE.Vector3(eastKm, altKm, -northKm);
+        });
+        threeCtx.ghostLine.geometry.dispose();
+        threeCtx.ghostLine.geometry = new THREE.BufferGeometry().setFromPoints(ghostPts);
+        threeCtx._loadedLen = appState.decoded.length;
+      }
+
+      const slice = appState.decoded.slice(0, idx + 1);
+      const positions = [];
+      const colors = [];
+      const shadowPts = [];
+
+      for (let i = 0; i < slice.length; i++) {
+        const p = slice[i];
+        const { eastKm, northKm, altKm } = packetToLocalKm(p);
+        positions.push(eastKm, altKm, -northKm);
+        shadowPts.push(new THREE.Vector3(eastKm, 0.08, -northKm));
+        const stColor = new THREE.Color((FLIGHT_STATES[p.state] || FLIGHT_STATES[0]).color);
+        colors.push(stColor.r, stColor.g, stColor.b);
+      }
+
+      const activeGeo = new THREE.BufferGeometry();
+      activeGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      activeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      threeCtx.activeLine.geometry.dispose();
+      threeCtx.activeLine.geometry = activeGeo;
+
+      threeCtx.shadowLine.geometry.dispose();
+      threeCtx.shadowLine.geometry = new THREE.BufferGeometry().setFromPoints(shadowPts);
+
+      const cur = slice[slice.length - 1];
+      const pos = packetToLocalKm(cur);
+      threeCtx.rocketGroup.position.set(pos.eastKm, pos.altKm, -pos.northKm);
+
+      if (appState.cameraMode === 'track') {
+        threeCtx.orbit.target.set(pos.eastKm, pos.altKm, -pos.northKm);
+      }
+    }
+
+    // =========================================================================
+    // 6. 2D 50 KM RECOVERY ZONE RADAR PLOT
+    // =========================================================================
+    function drawRecoveryRadar(idx) {
+      const canvas = document.getElementById('recoveryCanvas');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+      const cx = w / 2;
+      const cy = h / 2 - 12;
+      const maxKm = 55.0;
+      const pxPerKm = (Math.min(w, h - 24) * 0.44) / maxKm;
+
+      ctx.fillStyle = '#050914';
+      ctx.fillRect(0, 0, w, h);
+
+      // Crosshairs
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 52 * pxPerKm, cy);
+      ctx.lineTo(cx + 52 * pxPerKm, cy);
+      ctx.moveTo(cx, cy - 52 * pxPerKm);
+      ctx.lineTo(cx, cy + 52 * pxPerKm);
+      ctx.stroke();
+
+      // Range rings: 10, 25, 50 km
+      [10, 25, 50].forEach((rKm) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rKm * pxPerKm, 0, Math.PI * 2);
+        if (rKm === 50) {
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 4]);
+        } else {
+          ctx.strokeStyle = 'rgba(71, 85, 105, 0.5)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([]);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = rKm === 50 ? '#34d399' : '#64748b';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillText(`${rKm} km`, cx + rKm * pxPerKm - 28, cy - 5);
+      });
+
+      // Cardinal labels
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.fillText('N', cx - 3, cy - 50 * pxPerKm - 6);
+      ctx.fillText('E', cx + 50 * pxPerKm + 5, cy + 3);
+      ctx.fillText('S', cx - 3, cy + 50 * pxPerKm + 13);
+      ctx.fillText('W', cx - 50 * pxPerKm - 14, cy + 3);
+
+      // Launch pad origin
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (appState.decoded.length === 0) return;
+
+      // Ground track up to idx
+      const slice = appState.decoded.slice(0, idx + 1);
+      ctx.beginPath();
+      slice.forEach((p, i) => {
+        const { eastKm, northKm } = packetToLocalKm(p);
+        const px = cx + eastKm * pxPerKm;
+        const py = cy - northKm * pxPerKm;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Current vehicle position
+      const cur = slice[slice.length - 1];
+      const { eastKm, northKm } = packetToLocalKm(cur);
+      const vx = cx + eastKm * pxPerKm;
+      const vy = cy - northKm * pxPerKm;
+
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // =========================================================================
+    // 7. CHART.JS TELEMETRY PLOTS
+    // =========================================================================
+    let charts = {};
+
+    function initCharts() {
+      const commonOpts = {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color: '#94a3b8', boxWidth: 10, font: { family: 'JetBrains Mono', size: 10 } } }
+        },
+        scales: {
+          x: {
+            ticks: { color: '#64748b', maxTicksLimit: 6, font: { family: 'JetBrains Mono', size: 10 } },
+            grid: { color: 'rgba(30, 41, 59, 0.5)' }
+          },
+          y: {
+            ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 10 } },
+            grid: { color: 'rgba(30, 41, 59, 0.5)' }
+          }
+        }
+      };
+
+      charts.altVel = new Chart(document.getElementById('chartAltVel'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Alt (km)', data: [], borderColor: '#22d3ee', backgroundColor: 'rgba(34,211,238,0.1)', borderWidth: 2, pointRadius: 0, yAxisID: 'y', fill: true },
+            { label: 'Vel Z (m/s)', data: [], borderColor: '#a855f7', borderWidth: 1.5, pointRadius: 0, yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          ...commonOpts,
+          scales: {
+            ...commonOpts.scales,
+            y: { ...commonOpts.scales.y, position: 'left', title: { display: true, text: 'km', color: '#22d3ee', font: { size: 10 } } },
+            y1: { ...commonOpts.scales.y, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'm/s', color: '#a855f7', font: { size: 10 } } }
+          }
+        }
+      });
+
+      charts.machAcc = new Chart(document.getElementById('chartMachAcc'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Mach', data: [], borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.1)', borderWidth: 2, pointRadius: 0, yAxisID: 'y', fill: true },
+            { label: 'Accel Z (g)', data: [], borderColor: '#10b981', borderWidth: 1.5, pointRadius: 0, yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          ...commonOpts,
+          scales: {
+            ...commonOpts.scales,
+            y: { ...commonOpts.scales.y, position: 'left', title: { display: true, text: 'Mach', color: '#f59e0b', font: { size: 10 } } },
+            y1: { ...commonOpts.scales.y, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'g', color: '#10b981', font: { size: 10 } } }
+          }
+        }
+      });
+
+      charts.link = new Chart(document.getElementById('chartLink'), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Fade Margin (dB)', data: [], borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)', borderWidth: 2, pointRadius: 0, fill: true },
+            { label: 'Min 15 dB Threshold', data: [], borderColor: '#ef4444', borderDash: [4, 4], borderWidth: 1.5, pointRadius: 0 }
+          ]
+        },
+        options: {
+          ...commonOpts,
+          scales: {
+            ...commonOpts.scales,
+            y: { ...commonOpts.scales.y, suggestedMin: 0, suggestedMax: 60 }
+          }
+        }
+      });
+    }
+
+    function updateCharts(idx) {
+      const slice = appState.decoded.slice(0, idx + 1);
+      // Downsample cleanly if > 160 points so rendering stays 60 fps
+      const stride = Math.max(1, Math.floor(slice.length / 160));
+      const labels = [], alts = [], vels = [], machs = [], accs = [], margins = [], thresh = [];
+
+      for (let i = 0; i < slice.length; i += stride) {
+        const p = slice[i];
+        const { eastKm, northKm, altKm } = packetToLocalKm(p);
+        const slantKm = Math.hypot(eastKm, northKm, altKm);
+        const link = computeLinkBudget(slantKm);
+        labels.push((p.mission_ms / 1000).toFixed(1) + 's');
+        alts.push(Number(altKm.toFixed(2)));
+        vels.push(Number(p.vel_z_mps.toFixed(1)));
+        machs.push(Number(p.mach.toFixed(2)));
+        accs.push(Number(p.accel_z_g.toFixed(2)));
+        margins.push(Number(link.fadeMarginDb.toFixed(1)));
+        thresh.push(15.0);
+      }
+
+      charts.altVel.data.labels = labels;
+      charts.altVel.data.datasets[0].data = alts;
+      charts.altVel.data.datasets[1].data = vels;
+      charts.altVel.update('none');
+
+      charts.machAcc.data.labels = labels;
+      charts.machAcc.data.datasets[0].data = machs;
+      charts.machAcc.data.datasets[1].data = accs;
+      charts.machAcc.update('none');
+
+      charts.link.data.labels = labels;
+      charts.link.data.datasets[0].data = margins;
+      charts.link.data.datasets[1].data = thresh;
+      charts.link.update('none');
+    }
+
+    // =========================================================================
+    // 8. UI RENDERING
+    // =========================================================================
+    function renderFsmBar(activeStateId) {
+      els.fsmTimeline.innerHTML = '';
+      FLIGHT_STATES.forEach((st) => {
+        const isActive = st.id === activeStateId;
+        const isPast = st.id < activeStateId;
+        const card = document.createElement('div');
+        card.className = isActive
+          ? 'rounded-lg border border-cyan-400 bg-cyan-500/20 px-2 py-1.5 font-mono text-[10px] font-bold text-cyan-200 shadow'
+          : isPast
+            ? 'rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 font-mono text-[10px] text-emerald-300'
+            : 'rounded-lg border border-slate-800 bg-slate-900/70 px-2 py-1.5 font-mono text-[10px] text-slate-500';
+        card.textContent = `${st.id} · ${st.name}`;
+        els.fsmTimeline.appendChild(card);
+      });
+    }
+
+    function setFlagBadge(el, label, active, activeClass) {
+      el.textContent = `${label}: ${active ? 'ACTIVE' : 'SAFE'}`;
+      el.className = active
+        ? `rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${activeClass}`
+        : 'rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] text-slate-400';
+    }
+
+    function renderFrame(idx, isSimulatedTick = false) {
+      if (appState.rawFrames.length === 0) return;
+      idx = Math.max(0, Math.min(appState.rawFrames.length - 1, idx));
+      appState.currentIndex = idx;
+      els.timelineSlider.value = String(idx);
+      els.frameCounter.textContent = `${idx + 1} / ${appState.rawFrames.length}`;
+
+      // Optional live fault injection during playback
+      const wireBytes = new Uint8Array(appState.rawFrames[idx]);
+      if (isSimulatedTick && els.chkFaultDrop.checked && Math.random() < 0.10) {
+        appState.droppedPackets++;
+        appendLog(`[T+${(appState.decoded[idx].mission_ms / 1000).toFixed(2)}s] RF PACKET LOST (seq #${appState.decoded[idx].seq})`, 'warn');
+        els.kpiPktStats.textContent = `RX: ${idx + 1 - appState.droppedPackets} · CRC Err: ${appState.crcErrors} · Lost: ${appState.droppedPackets}`;
+        return;
+      }
+      if (isSimulatedTick && els.chkFaultCrc.checked && Math.random() < 0.15) {
+        wireBytes[14] ^= 0xFF; // corrupt velocity byte
+      }
+
+      const pkt = unpackBneatPacket(wireBytes);
+      els.rawHexDump.textContent = bytesToHex(wireBytes);
+
+      if (!pkt.valid) {
+        appState.crcErrors++;
+        els.crcBadge.textContent = `CRC-16 MISMATCH (RX 0x${pkt.rx_crc.toString(16).toUpperCase().padStart(4, '0')} != 0x${pkt.calc_crc.toString(16).toUpperCase().padStart(4, '0')})`;
+        els.crcBadge.className = 'rounded border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-rose-300';
+        appendLog(`[CRC REJECT] Frame #${pkt.seq} dropped: bad CRC-16-CCITT`, 'error');
+        els.kpiPktStats.textContent = `RX: ${idx + 1 - appState.droppedPackets} · CRC Err: ${appState.crcErrors} · Lost: ${appState.droppedPackets}`;
+        return;
+      }
+
+      els.crcBadge.textContent = `CRC-16 VALID (0x${pkt.rx_crc.toString(16).toUpperCase().padStart(4, '0')})`;
+      els.crcBadge.className = 'rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-300';
+
+      const st = FLIGHT_STATES[pkt.state] || { id: pkt.state, name: 'UNKNOWN', color: '#94a3b8' };
+      const { eastKm, northKm, altKm } = packetToLocalKm(pkt);
+      const downrangeKm = Math.hypot(eastKm, northKm);
+      const slantKm = Math.hypot(downrangeKm, altKm);
+      const azDeg = (Math.atan2(eastKm, northKm) * 180 / Math.PI + 360) % 360;
+      const link = computeLinkBudget(slantKm);
+
+      if (pkt.alt_m > appState.peakAltM) appState.peakAltM = pkt.alt_m;
+
+      // Update Header
+      els.missionClock.textContent = `${(pkt.mission_ms / 1000).toFixed(2).padStart(6, '0')} s`;
+      els.activeStatePill.textContent = `${st.id} · ${st.name}`;
+      els.linkBadgeText.textContent = link.linkOk
+        ? `LINK LOCK · +${link.fadeMarginDb.toFixed(1)} dB`
+        : `WEAK LINK · ${link.fadeMarginDb.toFixed(1)} dB`;
+      els.linkBadge.className = link.linkOk
+        ? 'flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-mono text-emerald-300'
+        : 'flex items-center gap-2 rounded-full border border-rose-500/50 bg-rose-500/15 px-3 py-1 text-xs font-mono text-rose-300';
+
+      // KPIs
+      els.kpiAlt.textContent = `${altKm.toFixed(2)} km`;
+      els.kpiMaxAlt.textContent = `Peak: ${(appState.peakAltM / 1000).toFixed(2)} km`;
+      els.kpiVel.textContent = `${pkt.vel_z_mps.toFixed(1)} m/s`;
+      els.kpiMach.textContent = `Mach ${pkt.mach.toFixed(2)}`;
+      els.kpiAccel.textContent = `${pkt.accel_z_g.toFixed(2)} g`;
+      const baroGated = Boolean(pkt.flags & FLAG_BARO_GATED);
+      els.kpiBaroGate.textContent = baroGated ? 'Baro: HARD-GATED' : 'Baro: LOCKED';
+      els.kpiBaroGate.className = baroGated ? 'mt-0.5 font-mono text-[11px] text-amber-300' : 'mt-0.5 font-mono text-[11px] text-emerald-300';
+
+      els.kpiDownrange.textContent = `${downrangeKm.toFixed(2)} km`;
+      els.kpiSlant.textContent = `Slant: ${slantKm.toFixed(2)} km`;
+      els.kpiRxPower.textContent = `${link.rxPowerDbm.toFixed(1)} dBm`;
+      els.kpiMargin.textContent = `Margin: +${link.fadeMarginDb.toFixed(1)} dB (FSPL ${link.fsplDb.toFixed(1)})`;
+      els.kpiVbat.textContent = `${(pkt.vbat_mv / 1000).toFixed(2)} V`;
+      els.kpiPktStats.textContent = `RX: ${idx + 1 - appState.droppedPackets} · CRC Err: ${appState.crcErrors}`;
+
+      // FSM & Flags
+      renderFsmBar(pkt.state);
+      setFlagBadge(els.flagBaroGate, 'BARO_GATED', baroGated, 'border-amber-500/50 bg-amber-500/15 text-amber-300');
+      setFlagBadge(els.flagS2Ign, 'S2_IGN', Boolean(pkt.flags & FLAG_S2_IGN), 'border-rose-500/50 bg-rose-500/15 text-rose-300');
+      setFlagBadge(els.flagDrogue, 'DROGUE CH1/2', Boolean(pkt.flags & FLAG_DROGUE), 'border-blue-500/50 bg-blue-500/15 text-blue-300');
+      setFlagBadge(els.flagMain, 'MAIN CH1/2', Boolean(pkt.flags & FLAG_MAIN), 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300');
+
+      // Overlays & GPS
+      els.ovAlt.textContent = `${altKm.toFixed(2)} km`;
+      els.ovEast.textContent = `${eastKm.toFixed(2)} km`;
+      els.ovNorth.textContent = `${northKm.toFixed(2)} km`;
+      els.gpsLat.textContent = `${pkt.lat_deg.toFixed(6)}°`;
+      els.gpsLon.textContent = `${pkt.lon_deg.toFixed(6)}°`;
+      els.gpsAz.textContent = `${azDeg.toFixed(1)}°`;
+
+      const inZone = downrangeKm <= 50.0;
+      els.zoneStatusBadge.textContent = inZone ? `IN ZONE (${downrangeKm.toFixed(1)} / 50 km)` : `OUT OF ZONE (${downrangeKm.toFixed(1)} km)`;
+      els.zoneStatusBadge.className = inZone
+        ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300'
+        : 'rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-rose-300';
+
+      // Decoded Field Grid
+      const fields = [
+        ['sync (0..1)', `0x${pkt.sync.toString(16).toUpperCase()}`],
+        ['seq (2..3)', String(pkt.seq)],
+        ['mission_ms (4..7)', `${pkt.mission_ms} ms`],
+        ['state (8)', `${pkt.state} (${st.name})`],
+        ['flags (9)', `0x${pkt.flags.toString(16).toUpperCase().padStart(2, '0')}`],
+        ['alt_m (10..13)', `${pkt.alt_m.toFixed(1)} m`],
+        ['vel_z (14..17)', `${pkt.vel_z_mps.toFixed(2)} m/s`],
+        ['accel_z (18..21)', `${pkt.accel_z_g.toFixed(2)} g`],
+        ['mach (22..23)', pkt.mach.toFixed(2)],
+        ['lat_deg (24..27)', pkt.lat_deg.toFixed(6)],
+        ['lon_deg (28..31)', pkt.lon_deg.toFixed(6)],
+        ['vbat_mv (32..33)', `${pkt.vbat_mv} mV`]
+      ];
+      els.decodedFieldsGrid.innerHTML = fields.map(([k, v]) => `
+        <div class="rounded border border-slate-800 bg-slate-950/90 px-2.5 py-1.5">
+          <div class="text-[10px] text-slate-400">${k}</div>
+          <div class="text-xs font-semibold text-slate-100 truncate">${v}</div>
+        </div>
+      `).join('');
+
+      // State transition logging
+      if (pkt.state !== appState.lastLoggedState) {
+        appendLog(`[T+${(pkt.mission_ms / 1000).toFixed(2)}s] STATE -> ${st.id} (${st.name}) | Alt ${altKm.toFixed(2)} km | Mach ${pkt.mach.toFixed(2)}`, 'state');
+        appState.lastLoggedState = pkt.state;
+      }
+
+      updateThreeTrajectory(idx);
+      drawRecoveryRadar(idx);
+      updateCharts(idx);
+    }
+
+    // =========================================================================
+    // 9. PLAYBACK & BINARY STREAM LOADERS
+    // =========================================================================
+    function loadRawFrames(rawList, sourceLabel) {
+      stopPlayback();
+      appState.rawFrames = rawList;
+      appState.decoded = rawList.map(u8 => unpackBneatPacket(u8));
+      appState.currentIndex = 0;
+      appState.crcErrors = 0;
+      appState.droppedPackets = 0;
+      appState.peakAltM = 0;
+      appState.lastLoggedState = -1;
+      if (threeCtx) threeCtx._loadedLen = -1;
+
+      els.timelineSlider.min = '0';
+      els.timelineSlider.max = String(Math.max(0, rawList.length - 1));
+      els.timelineSlider.value = '0';
+
+      appendLog(`Loaded ${rawList.length} BNEAT-TLM v1 frames (${rawList.length * 36} bytes) from ${sourceLabel}.`, 'ok');
+      renderFrame(0, false);
+    }
+
+    function stopPlayback() {
+      appState.isPlaying = false;
+      if (appState.timerId) {
+        clearInterval(appState.timerId);
+        appState.timerId = null;
+      }
+      els.btnPlayPause.textContent = 'Play Mission';
+    }
+
+    function startPlayback() {
+      if (appState.currentIndex >= appState.rawFrames.length - 1) {
+        appState.currentIndex = 0;
+        appState.peakAltM = 0;
+        appState.lastLoggedState = -1;
+      }
+      appState.isPlaying = true;
+      els.btnPlayPause.textContent = 'Pause';
+      const intervalMs = Math.max(25, Math.round(500 / appState.speed));
+      clearInterval(appState.timerId);
+      appState.timerId = setInterval(() => {
+        if (appState.currentIndex >= appState.rawFrames.length - 1) {
+          stopPlayback();
+          appendLog('Mission replay complete — vehicle LANDED.', 'ok');
+          return;
+        }
+        renderFrame(appState.currentIndex + 1, true);
+      }, intervalMs);
+    }
+
+    // Scan binary buffer for 0xEA 0xB4 sync words and extract 36-byte frames
+    function parseBinaryStream(u8) {
+      const found = [];
+      let i = 0;
+      while (i <= u8.length - PACKET_SIZE) {
+        if (u8[i] === 0xEA && u8[i + 1] === 0xB4) {
+          const slice = u8.slice(i, i + PACKET_SIZE);
+          const pkt = unpackBneatPacket(slice);
+          if (pkt.valid) {
+            found.push(slice);
+            i += PACKET_SIZE;
+            continue;
+          }
+        }
+        i++;
+      }
+      return found;
+    }
+
+    // =========================================================================
+    // 10. EVENT LISTENERS
+    // =========================================================================
+    els.btnPlayPause.addEventListener('click', () => {
+      if (appState.isPlaying) stopPlayback();
+      else startPlayback();
+    });
+
+    els.btnReset.addEventListener('click', () => {
+      stopPlayback();
+      appState.peakAltM = 0;
+      appState.crcErrors = 0;
+      appState.droppedPackets = 0;
+      appState.lastLoggedState = -1;
+      renderFrame(0, false);
+    });
+
+    els.speedSelect.addEventListener('change', (e) => {
+      appState.speed = Number(e.target.value) || 10;
+      if (appState.isPlaying) startPlayback();
+    });
+
+    els.timelineSlider.addEventListener('input', (e) => {
+      stopPlayback();
+      const targetIdx = Number(e.target.value);
+      appState.peakAltM = appState.decoded.slice(0, targetIdx + 1).reduce((m, p) => Math.max(m, p.alt_m), 0);
+      renderFrame(targetIdx, false);
+    });
+
+    els.fileInputTlm.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const u8 = new Uint8Array(reader.result);
+        const frames = parseBinaryStream(u8);
+        if (frames.length === 0) {
+          showToast('No valid 36-byte BNEAT-TLM v1 frames found in file.');
+          appendLog(`Import failed: 0 valid frames in ${file.name}`, 'error');
+          return;
+        }
+        loadRawFrames(frames, file.name);
+        showToast(`Imported ${frames.length} verified frames from ${file.name}`);
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    els.btnExportTlm.addEventListener('click', () => {
+      const total = new Uint8Array(appState.rawFrames.length * PACKET_SIZE);
+      appState.rawFrames.forEach((f, i) => total.set(f, i * PACKET_SIZE));
+      const blob = new Blob([total], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'bneat_flight_log.tlm';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${appState.rawFrames.length} frames (${total.length} bytes) to bneat_flight_log.tlm`);
+    });
+
+    els.btnExportCsv.addEventListener('click', () => {
+      const header = 'seq,mission_ms,state,state_name,flags,alt_m,vel_z_mps,accel_z_g,mach,lat_deg,lon_deg,vbat_mv\n';
+      const rows = appState.decoded.map(p => {
+        const st = (FLIGHT_STATES[p.state] || { name: 'UNKNOWN' }).name;
+        return `${p.seq},${p.mission_ms},${p.state},${st},${p.flags},${p.alt_m.toFixed(2)},${p.vel_z_mps.toFixed(2)},${p.accel_z_g.toFixed(3)},${p.mach.toFixed(2)},${p.lat_deg.toFixed(7)},${p.lon_deg.toFixed(7)},${p.vbat_mv}`;
+      }).join('\n');
+      const blob = new Blob([header + rows], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'bneat_telemetry.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported decoded telemetry to bneat_telemetry.csv');
+    });
+
+    els.btnCopyHex.addEventListener('click', () => {
+      const text = els.rawHexDump.textContent.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('36-byte hex frame copied')).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    });
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('36-byte hex frame copied');
+    }
+
+    els.btnDecodeManual.addEventListener('click', () => {
+      const bytes = hexToBytes(els.manualHexInput.value);
+      els.manualDecodeResult.classList.remove('hidden');
+      if (!bytes || bytes.length !== PACKET_SIZE) {
+        els.manualDecodeResult.className = 'mt-2 rounded-md border border-rose-500/50 bg-rose-500/10 p-2 font-mono text-[11px] text-rose-300';
+        els.manualDecodeResult.textContent = `Invalid length: need exactly 36 bytes (72 hex chars), got ${bytes ? bytes.length : 0} bytes.`;
+        return;
+      }
+      const pkt = unpackBneatPacket(bytes);
+      const st = (FLIGHT_STATES[pkt.state] || { name: 'UNKNOWN' }).name;
+      if (!pkt.valid) {
+        els.manualDecodeResult.className = 'mt-2 rounded-md border border-rose-500/50 bg-rose-500/10 p-2 font-mono text-[11px] text-rose-300';
+        els.manualDecodeResult.textContent = `INVALID FRAME — Sync: 0x${pkt.sync.toString(16).toUpperCase()} (${pkt.syncOk ? 'OK' : 'BAD'}) | RX CRC: 0x${pkt.rx_crc.toString(16).toUpperCase()} vs Calc: 0x${pkt.calc_crc.toString(16).toUpperCase()}`;
+        return;
+      }
+      els.manualDecodeResult.className = 'mt-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2 font-mono text-[11px] text-emerald-200';
+      els.manualDecodeResult.textContent = `VALID CRC-16 · seq=${pkt.seq} · T+${(pkt.mission_ms/1000).toFixed(2)}s · ${st} · Alt=${(pkt.alt_m/1000).toFixed(2)}km · Vz=${pkt.vel_z_mps.toFixed(1)}m/s · M${pkt.mach.toFixed(2)} · ${(pkt.vbat_mv/1000).toFixed(2)}V`;
+    });
+
+    els.btnClearLog.addEventListener('click', () => {
+      els.eventLog.innerHTML = '';
+    });
+
+    function setCameraButtonStyles(activeId) {
+      [els.camOverview, els.camTrack, els.camApogee].forEach(btn => {
+        btn.className = btn.id === activeId
+          ? 'rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25'
+          : 'rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700';
+      });
+    }
+
+    els.camOverview.addEventListener('click', () => {
+      appState.cameraMode = 'overview';
+      setCameraButtonStyles('camOverview');
+      if (threeCtx) {
+        threeCtx.orbit.target.set(6, 16, -4);
+        threeCtx.orbit.radius = 72;
+        threeCtx.orbit.theta = 0.72;
+        threeCtx.orbit.phi = 1.05;
+      }
+    });
+
+    els.camTrack.addEventListener('click', () => {
+      appState.cameraMode = 'track';
+      setCameraButtonStyles('camTrack');
+      if (threeCtx) {
+        threeCtx.orbit.radius = 22;
+        updateThreeTrajectory(appState.currentIndex);
+      }
+    });
+
+    els.camApogee.addEventListener('click', () => {
+      appState.cameraMode = 'apogee';
+      setCameraButtonStyles('camApogee');
+      if (threeCtx && appState.decoded.length > 0) {
+        let best = appState.decoded[0];
+        for (const p of appState.decoded) { if (p.alt_m > best.alt_m) best = p; }
+        const pos = packetToLocalKm(best);
+        threeCtx.orbit.target.set(pos.eastKm, pos.altKm, -pos.northKm);
+        threeCtx.orbit.radius = 28;
+      }
+    });
+
+    // =========================================================================
+    // 11. BOOTSTRAP
+    // =========================================================================
+    window.addEventListener('load', () => {
+      initThreeViewer();
+      initCharts();
+      const nominalFrames = generateNominalMissionFrames();
+      loadRawFrames(nominalFrames, 'BNEAT Two-Stage Nominal Sim (~44.9 km ASL)');
+      // Jump to near-apogee preview frame so initial render is rich & immediately informative
+      const apogeeIdx = appState.decoded.reduce((bestIdx, p, i, arr) => p.alt_m > arr[bestIdx].alt_m ? i : bestIdx, 0);
+      appState.peakAltM = appState.decoded[apogeeIdx].alt_m;
+      renderFrame(apogeeIdx, false);
+    });
+
+    window.addEventListener('resize', () => {
+      drawRecoveryRadar(appState.currentIndex);
+    });
+  </script>
+</body>
+</html>
