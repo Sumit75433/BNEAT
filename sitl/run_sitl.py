@@ -16,7 +16,7 @@ def run_sitl() -> None:
         main_deploy_agl_m=cfg.main_deploy_agl_m,
         two_stage=(cfg.stage2 is not None),
     )
-
+    assert fc.arm(continuity_ok=True)
     prev_state = fc.state
     transitions = []
     drogue_t = None
@@ -42,7 +42,9 @@ def run_sitl() -> None:
             prev_state = tlm.state
 
         if idx % 10 == 0:
-            flags = (int(tlm.baro_gated) << 1) | (int(tlm.drogue_fired) << 2) | (int(tlm.main_fired) << 3)
+            flags = (
+                (int(tlm.baro_gated) << 0) | (int(tlm.s2_ign_cmd) << 1)
+                | (int(tlm.drogue_fired) << 2) | (int(tlm.main_fired) << 3)
             pkt = TelemetryPacket(
                 seq=packets_ok,
                 mission_ms=int(s.t * 1000),
