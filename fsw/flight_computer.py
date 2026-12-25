@@ -28,9 +28,9 @@ class SensorSample:
     accel_z_mps2: float     # Earth-frame vertical acceleration (gravity already removed)
     pressure_pa: float      # Static barometer pressure [Pa]
     tilt_deg: float = 0.0   # Vehicle tilt from vertical [deg]
-    lat_deg: float = 
-    lon_deg: float = 
-    vbat_mv: int = 
+    lat_deg: float = 26.9124
+    lon_deg: float = 75.7873
+    vbat_mv: int = 8200
 
 
 @dataclass
