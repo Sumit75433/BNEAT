@@ -96,6 +96,12 @@
             <input id="chkFaultDrop" type="checkbox" class="rounded accent-amber-500" />
             <span>RF Loss (10%)</span>
           </label>
+          <button id="btnConnectSerial" type="button" class="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition">
+            Connect Live USB/Serial
+          </button>
+          <span id="dataSourceBadge" class="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+            MODE: SIMULATED
+          </span>
           <label class="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 cursor-pointer transition">
             Load .tlm / .bin
             <input id="fileInputTlm" type="file" accept=".tlm,.bin,.dat" class="hidden" />
@@ -620,6 +626,8 @@
       frameCounter: document.getElementById('frameCounter'),
       chkFaultCrc: document.getElementById('chkFaultCrc'),
       chkFaultDrop: document.getElementById('chkFaultDrop'),
+      btnConnectSerial: document.getElementById('btnConnectSerial'),
+      dataSourceBadge: document.getElementById('dataSourceBadge'),
       fileInputTlm: document.getElementById('fileInputTlm'),
       btnExportTlm: document.getElementById('btnExportTlm'),
       btnExportCsv: document.getElementById('btnExportCsv'),
@@ -1365,6 +1373,8 @@
           appendLog(`Import failed: 0 valid frames in ${file.name}`, 'error');
           return;
         }
+        els.dataSourceBadge.textContent = 'MODE: FILE REPLAY';
+        els.dataSourceBadge.className = 'rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300';
         loadRawFrames(frames, file.name);
         showToast(`Imported ${frames.length} verified frames from ${file.name}`);
       };
@@ -1482,6 +1492,48 @@
       }
     });
 
+    els.btnConnectSerial.addEventListener('click', async () => {
+      if (!('serial' in navigator)) {
+        showToast('Web Serial API unavailable in this browser — use Chrome/Edge or load .tlm.');
+        return;
+      }
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+        stopPlayback();
+        appState.rawFrames = [];
+        appState.decoded = [];
+        appState.peakAltM = 0;
+        els.dataSourceBadge.textContent = 'MODE: LIVE SERIAL';
+        els.dataSourceBadge.className = 'rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300';
+        appendLog('Connected to live USB/LoRa serial receiver (115200 baud).', 'ok');
+
+        const reader = port.readable.getReader();
+        let rxBuf = new Uint8Array(0);
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const merged = new Uint8Array(rxBuf.length + value.length);
+          merged.set(rxBuf);
+          merged.set(value, rxBuf.length);
+          const frames = parseBinaryStream(merged);
+          if (frames.length > 0) {
+            frames.forEach(f => {
+              appState.rawFrames.push(f);
+              appState.decoded.push(unpackBneatPacket(f));
+            });
+            els.timelineSlider.max = String(appState.rawFrames.length - 1);
+            renderFrame(appState.rawFrames.length - 1, false);
+            rxBuf = new Uint8Array(0);
+          } else {
+            rxBuf = merged.slice(-PACKET_SIZE);
+          }
+        }
+      } catch (err) {
+        showToast(`Serial connection failed: ${err.message}`);
+      }
+    });
+
     // =========================================================================
     // 11. BOOTSTRAP
     // =========================================================================
@@ -1502,3 +1554,4 @@
   </script>
 </body>
 </html>
+
