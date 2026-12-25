@@ -94,7 +94,7 @@ Every downlink packet is a fixed **36-byte** little-endian binary frame designed
 | 2 | 2 | `uint16` | `seq` | Monotonic packet counter |
 | 4 | 4 | `uint32` | `mission_ms` | Milliseconds since liftoff |
 | 8 | 1 | `uint8` | `state` | Flight state enum (0–9) |
-| 9 | 1 | `uint8` | `flags` | Bitmask: armed, baro_gated, pyro_drogue, pyro_main, gps_fix |
+| 9 | 1 | `uint8` | `flags` | Bitmask: `bit 0=BARO_GATED, bit 1=S2_IGN, bit 2=DROGUE, bit 3=MAIN, bit 4=GPS_FIX, bit 5=ARMED, bit 6=SENSOR_FAULT` |
 | 10 | 4 | `float32` | `alt_m` | EKF altitude ASL (m) |
 | 14 | 4 | `float32` | `vel_z_mps` | EKF vertical velocity (m/s) |
 | 18 | 4 | `float32` | `accel_z_g` | Filtered vertical acceleration (g) |
