@@ -4,6 +4,18 @@
 #include <cstdint>
 #include <span>
 
+#if defined(BNEAT_TARGET_STM32H7)
+  #include "stm32h7xx_hal.h"
+  extern SPI_HandleTypeDef hspi1;                  // IMU (up to 24 MHz)
+  extern SPI_HandleTypeDef hspi2;                  // Baro / LoRa (up to 10 MHz)
+  extern ADC_HandleTypeDef hadc1;                  // Battery & pyro continuity ADC
+  extern UART_HandleTypeDef huart2;                // u-blox MAX-M10S GNSS UART
+  extern volatile uint16_t g_stm32_adc_dma_buf[16]; // 16-bit circular DMA buffer (3.3 V ref)
+#elif defined(BNEAT_TARGET_TEENSY41)
+  #include <Arduino.h>
+  #include <SPI.h>
+#endif
+
 namespace bneat::hal {
 
 enum class BusStatus : uint8_t {
@@ -20,17 +32,16 @@ struct GpioPin {
 };
 
 #if defined(BNEAT_TARGET_STM32H7)
-  #include "stm32h7xx_hal.h"
-  extern SPI_HandleTypeDef hspi1; // IMU (up to 24 MHz)
-  extern SPI_HandleTypeDef hspi2; // Baro (up to 10 MHz)
-  extern ADC_HandleTypeDef hadc1;
-  inline GPIO_TypeDef* stm32_port(uint8_t p) noexcept {
-      constexpr GPIO_TypeDef* kPorts[] = {GPIOA, GPIOB, GPIOC, GPIOD, GPIOE};
-      return kPorts[p < 5 ? p : 0];
-  }
-#elif defined(BNEAT_TARGET_TEENSY41)
-  #include <Arduino.h>
-  #include <SPI.h>
+inline GPIO_TypeDef* stm32_port(uint8_t p) noexcept {
+    switch (p) {
+        case 0:  return GPIOA;
+        case 1:  return GPIOB;
+        case 2:  return GPIOC;
+        case 3:  return GPIOD;
+        case 4:  return GPIOE;
+        default: return GPIOA;
+    }
+}
 #endif
 
 struct PlatformHAL {
@@ -87,21 +98,14 @@ struct PlatformHAL {
     #if defined(BNEAT_TARGET_TEENSY41)
         return static_cast<uint16_t>((::analogRead(adc_ch) * 3300UL) / 4095UL);
     #elif defined(BNEAT_TARGET_STM32H7)
-        (void)adc_ch;
-        // Read pre-populated DMA ring buffer in production board_config.hpp
-        return 0U;
+        const uint32_t raw = g_stm32_adc_dma_buf[adc_ch & 0x0FU];
+        return static_cast<uint16_t>((raw * 3300UL) / 65535UL);
     #else
         return sitl_adc_mv_[adc_ch & 0x0F];
     #endif
     }
 
-#if !defined(BNEAT_TARGET_STM32H7) && !defined(BNEAT_TARGET_TEENSY41)
-    using SitlSpiFn = BusStatus(*)(uint8_t, GpioPin, std::span<const uint8_t>, std::span<uint8_t>);
-    static inline uint32_t sitl_micros_{0};
-    static inline std::array<bool, 64> sitl_gpio_{};
-    static inline std::array<uint16_t, 16> sitl_adc_mv_{};
-    static inline SitlSpiFn sitl_spi_hook_{nullptr};
-#endif
-};
-
-} // namespace bneat::hal
+    static bool uart_read_byte(uint8_t uart_id, uint8_t& out) noexcept {
+    #if defined(BNEAT_TARGET_TEENSY41)
+        (void)uart_id;
+        
