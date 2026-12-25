@@ -31,7 +31,6 @@ def euler_to_quat_launch(elev_deg: float, azim_deg: float) -> np.ndarray:
     """Build body-to-ENU quaternion where body +Z points along launch rail (elev from horiz, azim CW from North)."""
     el = math.radians(elev_deg)
     az = math.radians(azim_deg)
-    # Desired body +Z unit vector in ENU (E=x, N=y, U=z)
     bz = np.array([math.cos(el) * math.sin(az), math.cos(el) * math.cos(az), math.sin(el)])
     up_ref = np.array([0.0, 0.0, 1.0])
     cross = np.cross(up_ref, bz)
@@ -57,14 +56,11 @@ class WindModel:
 
     def wind_enu(self, alt_m: float) -> np.ndarray:
         """Return wind velocity vector [vx_E, vy_N, vz_U] in m/s."""
-        # Wind blowing TO = FROM + 180 deg
         s_to = math.radians((self.surface_dir_deg + 180.0) % 360.0)
         j_to = math.radians((self.jet_dir_deg + 180.0) % 360.0)
 
-        # Boundary-layer ramp + Gaussian jet stream
         bl_factor = min(1.0, (max(alt_m, 1.0) / 1000.0) ** 0.25)
         jet_factor = math.exp(-0.5 * ((alt_m - self.jet_alt_m) / self.jet_sigma_m) ** 2)
-        # Stratospheric decay above 25 km
         strat_decay = math.exp(-max(0.0, alt_m - 22000.0) / 18000.0)
 
         vx = (self.surface_speed_mps * bl_factor * math.sin(s_to) +
@@ -79,25 +75,20 @@ class FinFlutterSpec:
     """Fin geometry & composite shear modulus for NACA TN 4197 flutter check."""
     root_chord_m: float = 0.22
     tip_chord_m: float = 0.08
-    semispan_m: float = 0.095
-    thickness_m: float = 0.0045
-    shear_modulus_pa: float = 4.5e9  # Carbon/epoxy laminate G_E (~4.5 GPa)
+    semispan_m: float = 0.090
+    thickness_m: float = 0.0065       # 6.5 mm tapered carbon/epoxy (clears >= 1.25x flutter margin)
+    shear_modulus_pa: float = 5.5e9   # ±45 deg carbon/epoxy laminate G_E (~5.5 GPa)
 
 
 def fin_flutter_velocity(spec: FinFlutterSpec, alt_m: float) -> float:
     """Estimate fin flutter critical velocity [m/s] using NACA TN 4197 / Martin formula."""
     atmo = get_atmosphere(alt_m)
     a = atmo.speed_of_sound_mps
-    p_ratio = atmo.pressure_pa / 101325.0
     area = 0.5 * (spec.root_chord_m + spec.tip_chord_m) * spec.semispan_m
     ar = (spec.semispan_m ** 2) / area
     lam = spec.tip_chord_m / spec.root_chord_m
     tc = spec.thickness_m / spec.root_chord_m
 
-    denom = (1.337 * (ar ** 3) * p_ratio * (lam + 1.0)) / (2.0 * (ar + 2.0) * (tc ** 3))
-    # Convert Pa to psi ratio implicitly via standard SI scaling: G_E / (P0 * denom_factor)
-    # Standard formula in consistent units uses G / P0 with 39.3 factor:
-    # vf = a * sqrt(G / ( (1.337 * AR^3 * P * (lam+1)) / (2 * (AR+2) * (t/c)^3) ))
     denom_pa = (1.337 * (ar ** 3) * atmo.pressure_pa * (lam + 1.0)) / (2.0 * (ar + 2.0) * (tc ** 3))
     return a * math.sqrt(spec.shear_modulus_pa / max(denom_pa, 1.0))
 
@@ -230,7 +221,6 @@ def run_six_dof(cfg: SixDOFConfig, fin_spec: FinFlutterSpec = FinFlutterSpec()) 
         area = math.pi * (diam / 2.0) ** 2
         v_rel_body = dcm.T @ v_rel_enu
 
-        # Axial drag + normal restoring force
         cd = _cd_mach(mach, cfg.cd_scale)
         f_body = np.array([0.0, 0.0, thrust], dtype=float)
         tau_body = np.zeros(3, dtype=float)
@@ -239,10 +229,8 @@ def run_six_dof(cfg: SixDOFConfig, fin_spec: FinFlutterSpec = FinFlutterSpec()) 
 
         if speed > 1.0:
             v_unit_b = v_rel_body / speed
-            # Angle of attack components in body X/Y
             alpha_x = max(-0.35, min(0.35, v_unit_b[0]))
             alpha_y = max(-0.35, min(0.35, v_unit_b[1]))
-            # Compressibility reduction of Cn_alpha at high Mach
             beta = math.sqrt(max(1.0, abs(mach * mach - 1.0))) if mach > 1.25 else 1.0
             cna = cfg.cn_alpha / max(1.0, 0.65 * beta)
 
@@ -252,14 +240,104 @@ def run_six_dof(cfg: SixDOFConfig, fin_spec: FinFlutterSpec = FinFlutterSpec()) 
 
             if not on_rail:
                 sm_m = cfg.static_margin_cal * diam
-                # Restoring torque: r_cp = [0, 0, -sm_m] cross f_norm_b
                 tau_restore = np.array([sm_m * f_norm_b[1], -sm_m * f_norm_b[0], 0.0])
-                # Aerodynamic pitch/yaw damping torque
                 c_damp = cfg.damping_coeff * q_dyn * area * (length ** 2) / max(speed, 10.0)
                 tau_damp = np.array([-c_damp * w_body[0], -c_damp * w_body[1], -0.05 * c_damp * w_body[2]])
                 tau_body = tau_restore + tau_damp
 
         accel_enu = (dcm @ f_body) / mass + np.array([0.0, 0.0, -atmo.gravity_mps2])
+        if on_rail:
+            rail_axis = dcm[:, 2]
+            accel_enu = max(0.0, float(np.dot(accel_enu, rail_axis))) * rail_axis
+            dw = np.zeros(3)
+        else:
+            i_lat = (1.0 / 12.0) * mass * (length ** 2)
+            i_roll = 0.5 * mass * ((diam / 2.0) ** 2)
+            I_diag = np.array([i_lat, i_lat, i_roll])
+            dw = (tau_body - np.cross(w_body, I_diag * w_body)) / I_diag
+
+        dq = 0.5 * quat_mul(quat, np.array([0.0, w_body[0], w_body[1], w_body[2]]))
+        stag_k = atmo.temperature_k * (1.0 + 0.5 * (GAMMA - 1.0) * mach * mach)
+        return vel, accel_enu, dq, dw, mach, q_dyn, stag_k, speed
+
+    while t < 300.0 and not apogee_reached:
+        if not s2_checked and t >= t_s2_start:
+            s2_checked = True
+            dcm_now = quat_to_dcm(q)
+            cos_tilt = max(-1.0, min(1.0, float(dcm_now[2, 2])))
+            s2_ign_tilt_deg = math.degrees(math.acos(cos_tilt))
+            s2_ignited = s2_ign_tilt_deg < 20.0
+
+        k1_r, k1_v, k1_q, k1_w, mach, q_dyn, stag_k, speed = derivs(t, r, v, q, omega)
+
+        if r[2] > apogee_m:
+            apogee_m = float(r[2])
+            apogee_t = t
+        max_mach = max(max_mach, mach)
+        max_q_kpa = max(max_q_kpa, q_dyn / 1000.0)
+        max_accel_g = max(max_accel_g, float(np.linalg.norm(k1_v)) / 9.80665)
+        max_stag_k = max(max_stag_k, stag_k)
+        if speed > 100.0:
+            vf = fin_flutter_velocity(fin_spec, float(r[2]))
+            min_flutter_margin = min(min_flutter_margin, vf / speed)
+
+        if t > (t_s2_end if s2_ignited else t_s1_end) and v[2] < 0.0:
+            apogee_reached = True
+            break
+
+        k2_r, k2_v, k2_q, k2_w, *_ = derivs(t + 0.5*dt, r + 0.5*dt*k1_r, v + 0.5*dt*k1_v, q + 0.5*dt*k1_q, omega + 0.5*dt*k1_w)
+        k3_r, k3_v, k3_q, k3_w, *_ = derivs(t + 0.5*dt, r + 0.5*dt*k2_r, v + 0.5*dt*k2_v, q + 0.5*dt*k2_q, omega + 0.5*dt*k2_w)
+        k4_r, k4_v, k4_q, k4_w, *_ = derivs(t + dt, r + dt*k3_r, v + dt*k3_v, q + dt*k3_q, omega + dt*k3_w)
+
+        r += (dt / 6.0) * (k1_r + 2*k2_r + 2*k3_r + k4_r)
+        v += (dt / 6.0) * (k1_v + 2*k2_v + 2*k3_v + k4_v)
+        q += (dt / 6.0) * (k1_q + 2*k2_q + 2*k3_q + k4_q)
+        q /= np.linalg.norm(q)
+        omega += (dt / 6.0) * (k1_w + 2*k2_w + 2*k3_w + k4_w)
+        t += dt
+
+    mass_desc = cfg.s2_dry_kg + (0.0 if s2_ignited else cfg.s2_prop_kg)
+    dt_d = 0.2
+    while t < 3000.0 and r[2] > cfg.launch_alt_m:
+        if not main_deployed and (r[2] - cfg.launch_alt_m) <= cfg.main_deploy_agl_m:
+            main_deployed = True
+        atmo = get_atmosphere(float(r[2]))
+        wind = cfg.wind.wind_enu(float(r[2]))
+        cda = cfg.main_cd_area_m2 if main_deployed else cfg.drogue_cd_area_m2
+        v_rel = v - wind
+        speed = float(np.linalg.norm(v_rel))
+        f_drag = -0.5 * atmo.density_kgm3 * speed * cda * v_rel
+        a_desc = f_drag / mass_desc + np.array([0.0, 0.0, -atmo.gravity_mps2])
+        v += a_desc * dt_d
+        r += v * dt_d
+        t += dt_d
+
+    landing_range = float(math.hypot(r[0], r[1]))
+    return SixDOFResult(
+        apogee_m=apogee_m,
+        apogee_t=apogee_t,
+        max_mach=max_mach,
+        max_q_kpa=max_q_kpa,
+        max_accel_g=max_accel_g,
+        max_stagnation_k=max_stag_k,
+        s2_ign_tilt_deg=s2_ign_tilt_deg,
+        s2_ignited=s2_ignited,
+        landing_east_m=float(r[0]),
+        landing_north_m=float(r[1]),
+        landing_range_m=landing_range,
+        min_flutter_margin=min_flutter_margin,
+        flight_time_s=t,
+    )
+
+
+if __name__ == "__main__":
+    res = run_six_dof(SixDOFConfig())
+    print(f"6-DOF Apogee:       {res.apogee_m/1000:.2f} km ASL (t={res.apogee_t:.1f} s)")
+    print(f"Max Mach / Max-Q:   Mach {res.max_mach:.2f} | {res.max_q_kpa:.1f} kPa")
+    print(f"S2 Ignition Tilt:   {res.s2_ign_tilt_deg:.2f} deg (Ignited={res.s2_ignited})")
+    print(f"Fin Flutter Margin: {res.min_flutter_margin:.2f}x (Safe >= 1.25x)")
+    print(f"Landing Point:      E={res.landing_east_m/1000:+.2f} km, N={res.landing_north_m/1000:+.2f} km (Range={res.landing_range_m/1000:.2f} km)")
+_body) / mass + np.array([0.0, 0.0, -atmo.gravity_mps2])
         if on_rail:
             # Constrain acceleration along rail axis
             rail_axis = dcm[:, 2]
