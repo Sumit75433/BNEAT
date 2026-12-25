@@ -10,12 +10,13 @@ constexpr uint16_t SYNC_WORD   = 0xB4EA;
 constexpr size_t   PACKET_SIZE = 36;
 
 enum TlmFlags : uint8_t {
-    FLAG_BARO_GATED = 1U << 0,
-    FLAG_S2_IGN     = 1U << 1,
-    FLAG_DROGUE     = 1U << 2,
-    FLAG_MAIN       = 1U << 3,
-    FLAG_GPS_FIX    = 1U << 4,
-    FLAG_ARMED      = 1U << 5,
+    FLAG_BARO_GATED   = 1U << 0,
+    FLAG_S2_IGN       = 1U << 1,
+    FLAG_DROGUE       = 1U << 2,
+    FLAG_MAIN         = 1U << 3,
+    FLAG_GPS_FIX      = 1U << 4,
+    FLAG_ARMED        = 1U << 5,
+    FLAG_SENSOR_FAULT = 1U << 6,
 };
 
 struct TelemetryFields {

@@ -13,6 +13,8 @@ from sim.six_dof import SixDOFConfig, WindModel, run_six_dof
 
 def covariance_ellipse(xs_km: np.ndarray, ys_km: np.ndarray, n_std: float = 3.0):
     mean_x, mean_y = float(np.mean(xs_km)), float(np.mean(ys_km))
+    if len(xs_km) < 2:
+        return mean_x, mean_y, 0.0, 0.0, 0.0
     cov = np.cov(xs_km, ys_km)
     vals, vecs = np.linalg.eigh(cov)
     order = vals.argsort()[::-1]
@@ -23,6 +25,9 @@ def covariance_ellipse(xs_km: np.ndarray, ys_km: np.ndarray, n_std: float = 3.0)
 
 
 def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat_monte_carlo.png") -> dict:
+    if n_runs < 1:
+        raise ValueError(f"n_runs must be >= 1, got {n_runs}")
+
     rng = random.Random(seed)
     results = []
 
@@ -53,10 +58,20 @@ def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat
     tilts_deg = np.array([r.s2_ign_tilt_deg for r in results])
     machs = np.array([r.max_mach for r in results])
     flutters = np.array([r.min_flutter_margin for r in results])
-    s2_ok = sum(1 for r in results if r.s2_ignited)
 
-    pct_over_30km = 100.0 * float(np.mean(apogees_km >= 30.0))
-    pct_in_50km = 100.0 * float(np.mean(ranges_km <= 50.0))
+    ok_apogee = apogees_km >= 30.0
+    ok_zone = ranges_km <= 50.0
+    ok_flutter = flutters >= 1.25
+    ok_tilt = tilts_deg < 20.0
+    ok_s2 = np.array([r.s2_ignited for r in results], dtype=bool)
+    ok_all = ok_apogee & ok_zone & ok_flutter & ok_tilt & ok_s2
+
+    pct_over_30km = 100.0 * float(np.mean(ok_apogee))
+    pct_in_50km = 100.0 * float(np.mean(ok_zone))
+    pct_flutter_ok = 100.0 * float(np.mean(ok_flutter))
+    pct_tilt_ok = 100.0 * float(np.mean(ok_tilt))
+    pct_s2_ok = 100.0 * float(np.mean(ok_s2))
+    pct_all_passed = 100.0 * float(np.mean(ok_all))
 
     summary = {
         "n_runs": n_runs,
@@ -69,13 +84,15 @@ def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat
         "range_p95_km": float(np.percentile(ranges_km, 95)),
         "range_max_km": float(np.max(ranges_km)),
         "pct_in_50km": pct_in_50km,
-        "s2_ignition_rate_pct": 100.0 * s2_ok / n_runs,
+        "s2_ignition_rate_pct": pct_s2_ok,
+        "pct_tilt_ok": pct_tilt_ok,
         "max_tilt_deg": float(np.max(tilts_deg)),
         "mach_mean": float(np.mean(machs)),
         "min_flutter_margin": float(np.min(flutters)),
+        "pct_flutter_ok": pct_flutter_ok,
+        "pct_all_criteria_passed": pct_all_passed,
     }
 
-    # Generate 4-panel dispersion dashboard
     plt.style.use("dark_background")
     fig, axes = plt.subplots(2, 2, figsize=(13, 9.5), dpi=160)
     fig.patch.set_facecolor("#0B101B")
@@ -88,7 +105,8 @@ def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat
     ax0.add_patch(Circle((0, 0), 50.0, fill=False, edgecolor="#22C55E", linestyle="--", linewidth=1.8, label="50 km Isolated Zone"))
     ax0.scatter(easts_km, norths_km, c=apogees_km, cmap="plasma", s=26, alpha=0.85, edgecolors="none", zorder=4)
     mx, my, w3, h3, ang = covariance_ellipse(easts_km, norths_km, n_std=3.0)
-    ax0.add_patch(Ellipse((mx, my), w3, h3, angle=ang, fill=False, edgecolor="#38BDF8", linewidth=1.8, label="3-Sigma Ellipse"))
+    if w3 > 0.0 and h3 > 0.0:
+        ax0.add_patch(Ellipse((mx, my), w3, h3, angle=ang, fill=False, edgecolor="#38BDF8", linewidth=1.8, label="3-Sigma Ellipse"))
     ax0.scatter([0], [0], marker="^", color="#FACC15", s=90, zorder=5, label="Launch Pad")
     ax0.set_xlim(-55, 55)
     ax0.set_ylim(-55, 55)
@@ -130,9 +148,11 @@ def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat
     ax3.legend(loc="lower right", fontsize=8, frameon=True, facecolor="#0B101B")
 
     fig.suptitle(
-        f"PROJECT BNEAT — {n_runs}-Run 6-DOF Monte Carlo Dispersion | "
-        f"≥30 km: {pct_over_30km:.0f}% | ≤50 km Zone: {pct_in_50km:.0f}% | Min Flutter Margin: {summary['min_flutter_margin']:.2f}x",
-        color="#F8FAFC", fontsize=12.5, fontweight="bold", y=0.98
+        f"PROJECT BNEAT — {n_runs}-Run 6-DOF Monte Carlo | "
+        f"≥30 km: {pct_over_30km:.0f}% | ≤50 km: {pct_in_50km:.0f}% | "
+        f"Flutter ≥1.25x: {pct_flutter_ok:.0f}% ({summary['min_flutter_margin']:.2f}x) | "
+        f"All Pass: {pct_all_passed:.0f}%",
+        color="#F8FAFC", fontsize=11.5, fontweight="bold", y=0.98
     )
     plt.tight_layout(rect=[0, 0, 1, 0.95])
     out_p = Path(plot_path)
@@ -142,7 +162,7 @@ def run_monte_carlo(n_runs: int = 100, seed: int = 2026, plot_path: str = "bneat
 
     print("=== PROJECT BNEAT 6-DOF MONTE CARLO SUMMARY ===")
     for k, v in summary.items():
-        print(f"  {k:22s}: {v:.2f}" if isinstance(v, float) else f"  {k:22s}: {v}")
+        print(f"  {k:24s}: {v:.2f}" if isinstance(v, float) else f"  {k:24s}: {v}")
     print(f"Saved dispersion plot to: {out_p.resolve()}")
     return summary
 
