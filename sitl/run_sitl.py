@@ -54,9 +54,9 @@ def run_sitl() -> None:
                 vel_z_mps=tlm.vel_z_mps,
                 accel_z_g=tlm.accel_z_g,
                 mach=tlm.mach,
-                lat_deg=,
-                lon_deg=,
-                vbat_mv=,
+                lat_deg=26.9124,
+                lon_deg=75.7873,
+                vbat_mv=8150,
             )
             decoded = TelemetryPacket.unpack(pkt.pack())
             assert decoded.seq == pkt.seq and decoded.state == pkt.state
