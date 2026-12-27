@@ -87,8 +87,15 @@ def test_motor_altitude_compensation_continuity_and_normalization() -> None:
 
 def test_imu_baro_and_power_recovery_hardware_models() -> None:
     imu = Icm42688PHardwareModel(seed=42)
-    a_clip, _, sat = imu.sample(np.array([0.0, 0.0, 28.0]), np.array([0.0, 0.0, 0.0]))
-    assert sat and abs(a_clip[2] - 16.0) < 1e-3
+
+    # Signed 16-bit upper & lower rail clamp checks (accel & gyro)
+    a_pos, g_pos, sat_pos = imu.sample(np.array([0.0, 0.0, 28.0]), np.array([0.0, 0.0, 3000.0]))
+    a_neg, g_neg, sat_neg = imu.sample(np.array([0.0, 0.0, -28.0]), np.array([0.0, 0.0, -3000.0]))
+    assert sat_pos and sat_neg
+    assert abs(a_pos[2] - 32767 * imu.ACCEL_LSB_G) < 0.25 * imu.ACCEL_LSB_G
+    assert abs(a_neg[2] - (-32768 * imu.ACCEL_LSB_G)) < 0.25 * imu.ACCEL_LSB_G
+    assert abs(g_pos[2] - 32767 * imu.GYRO_LSB_DPS) < 0.25 * imu.GYRO_LSB_DPS
+    assert abs(g_neg[2] - (-32768 * imu.GYRO_LSB_DPS)) < 0.25 * imu.GYRO_LSB_DPS
 
     baro = Ms5611HardwareModel(seed=42, floor_pa=2500.0)
     p_strat = baro.sample(alt_m=35_000.0, mach=2.0, q_dyn_pa=5000.0)
