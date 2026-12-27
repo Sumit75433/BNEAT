@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import os
 import struct
 import time
-from typing import Dict, List, Set, Tuple
+from types import MappingProxyType
+from typing import Dict, List, Mapping, Set, Tuple
 
 from comms.ccsds_secure_link import CcsdsPacket, encrypt_ccsds_payload
 
@@ -36,8 +38,19 @@ COMMAND_POLICY: Dict[CommandCode, Set[OperatorRole]] = {
 }
 
 
-@dataclass
+@dataclass(frozen=True)
 class CommandRequest:
+    """Detached, immutable view of an authority-owned telecommand request."""
+    tc_seq: int
+    cmd: CommandCode
+    param: int
+    created_ts: float
+    approvals: Mapping[OperatorRole, str] = field(default_factory=lambda: MappingProxyType({}))
+    transmitted: bool = False
+
+
+@dataclass
+class _PendingCommand:
     tc_seq: int
     cmd: CommandCode
     param: int
@@ -45,33 +58,71 @@ class CommandRequest:
     approvals: Dict[OperatorRole, str] = field(default_factory=dict)
     transmitted: bool = False
 
+    def snapshot(self) -> CommandRequest:
+        return CommandRequest(
+            tc_seq=self.tc_seq,
+            cmd=self.cmd,
+            param=self.param,
+            created_ts=self.created_ts,
+            approvals=MappingProxyType(dict(self.approvals)),
+            transmitted=self.transmitted,
+        )
+
 
 class CommandAuthority:
     """Mission-critical telecommand gatekeeper with TPI, expiry, anti-replay, and CCSDS AEAD."""
 
     TC_APID = 0x201
+    MAX_TC_SEQ = 0xFFFF
+    SESSION_PREFIX_SIZE = 6  # 6-byte random session salt + 2-byte tc_seq = 8-byte unique nonce
 
-    def __init__(self, flight_key: bytes, ttl_s: float = 30.0) -> None:
+    def __init__(
+        self,
+        flight_key: bytes,
+        ttl_s: float = 30.0,
+        start_seq: int = 1,
+        session_prefix: bytes | None = None,
+    ) -> None:
+        if not (1 <= start_seq <= self.MAX_TC_SEQ):
+            raise ValueError(f"start_seq must be in 1..{self.MAX_TC_SEQ}, got {start_seq}")
+        if session_prefix is None:
+            session_prefix = os.urandom(self.SESSION_PREFIX_SIZE)
+        elif len(session_prefix) != self.SESSION_PREFIX_SIZE:
+            raise ValueError(f"session_prefix must be {self.SESSION_PREFIX_SIZE} bytes")
+
         self._key = flight_key
         self._ttl_s = ttl_s
-        self._next_seq = 1
-        self._last_tx_seq = 0
-        self._pending: Dict[int, CommandRequest] = {}
+        self._session_prefix = session_prefix
+        self._next_seq = start_seq
+        self._last_tx_seq = start_seq - 1
+        self._pending: Dict[int, _PendingCommand] = {}
         self.audit_log: List[str] = []
 
     def request_command(self, cmd: CommandCode, param: int = 0, now_ts: float | None = None) -> CommandRequest:
+        if self._next_seq > self.MAX_TC_SEQ:
+            raise OverflowError("Telecommand sequence space exhausted; rotate session/key before issuing more commands")
+        if not (0 <= param <= 0xFFFFFFFF):
+            raise ValueError(f"param out of uint32 range: {param}")
+
         ts = time.time() if now_ts is None else now_ts
-        req = CommandRequest(tc_seq=self._next_seq, cmd=cmd, param=param, created_ts=ts)
-        self._pending[req.tc_seq] = req
+        pending = _PendingCommand(tc_seq=self._next_seq, cmd=cmd, param=param, created_ts=ts)
+        self._pending[pending.tc_seq] = pending
         self._next_seq += 1
-        self.audit_log.append(f"REQ seq={req.tc_seq} cmd={cmd.name} param={param}")
-        return req
+        self.audit_log.append(f"REQ seq={pending.tc_seq} cmd={cmd.name} param={param}")
+        return pending.snapshot()
+
+    def get_request(self, tc_seq: int) -> CommandRequest:
+        if tc_seq not in self._pending:
+            raise KeyError(f"Unknown tc_seq: {tc_seq}")
+        return self._pending[tc_seq].snapshot()
 
     def approve(self, tc_seq: int, role: OperatorRole, operator_id: str, now_ts: float | None = None) -> None:
         ts = time.time() if now_ts is None else now_ts
         if tc_seq not in self._pending:
             raise KeyError(f"Unknown tc_seq: {tc_seq}")
         req = self._pending[tc_seq]
+        if req.transmitted:
+            raise PermissionError(f"Command seq={tc_seq} already transmitted")
         if (ts - req.created_ts) > self._ttl_s:
             raise PermissionError(f"Command seq={tc_seq} expired")
         if role not in COMMAND_POLICY[req.cmd]:
@@ -99,10 +150,10 @@ class CommandAuthority:
             raise PermissionError(f"Missing required approval(s) for {req.cmd.name}: {names}")
 
         plaintext = struct.pack(">HBI", req.tc_seq, int(req.cmd), req.param)
-        nonce = struct.pack(">Q", req.tc_seq)
-        aad = f"TC:APID={self.TC_APID}:SEQ={req.tc_seq}".encode("ascii")
+        nonce = self._session_prefix + struct.pack(">H", req.tc_seq)
+        aad = f"TC:APID={self.TC_APID}:SID={self._session_prefix.hex()}:SEQ={req.tc_seq}".encode("ascii")
         enc_payload = encrypt_ccsds_payload(self._key, nonce, plaintext, aad=aad)
-        wire = CcsdsPacket(apid=self.TC_APID, seq_count=req.tc_seq, payload=enc_payload, pkt_type=1).pack()
+        wire = CcsdsPacket(apid=self.TC_APID, seq_count=req.tc_seq & 0x3FFF, payload=enc_payload, pkt_type=1).pack()
 
         req.transmitted = True
         self._last_tx_seq = req.tc_seq
