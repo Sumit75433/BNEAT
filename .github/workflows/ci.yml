@@ -22,11 +22,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install numpy matplotlib pytest
 
-      - name: Strict C++20 header checks (FSW + Firmware Drivers)
+      - name: Strict C++20 header checks (FSW, GNC, FDIR & Firmware Drivers)
         run: |
-          for header in fsw/state_machine.hpp fsw/firmware/{attitude_estimator,telemetry_codec,sx1262_lora,blackbox_logger}.hpp; do
-            printf '#include "%s"\n' "$header" |
-              g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -I . -x c++ -
+          for header in \
+            fsw/state_machine.hpp \
+            fsw/firmware/attitude_estimator.hpp \
+            fsw/firmware/telemetry_codec.hpp \
+            fsw/firmware/sx1262_lora.hpp \
+            fsw/firmware/blackbox_logger.hpp \
+            fsw/gnc/hybrid_nav.hpp \
+            fsw/gnc/guidance_control.hpp \
+            fsw/fdir/fdir_manager.hpp \
+            fsw/firmware/rt_scheduler.hpp; do
+            printf '#include "%s"\n' "$header" | \
+              g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -I. -x c++ -
           done
 
       - name: Run baseline SITL & 6-DOF smoke tests
@@ -34,8 +43,8 @@ jobs:
           python3 -m sitl.run_sitl
           python3 -m sim.six_dof
 
-      - name: Run Phase 4/5/6 fault-injection, parity & verification suites
-        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py sitl/test_verification_suite.py sitl/test_hifi_models.py
+      - name: Run Phase 4-8 fault-injection, parity & full-stack verification suites
+        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py sitl/test_verification_suite.py sitl/test_hifi_models.py sitl/test_phase7_fullstack.py sitl/test_phase8_ground_control.py
 
       - name: Build & run Phase 5 native HIL loop
         run: |
