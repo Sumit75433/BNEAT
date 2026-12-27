@@ -9,6 +9,7 @@ from typing import Tuple
 
 CCSDS_HDR_FMT = ">HHH"  # Big-endian 6-byte CCSDS Primary Header
 CCSDS_HDR_SIZE = 6
+MAX_PAYLOAD_SIZE = 65536
 NONCE_SIZE = 8
 TAG_SIZE = 16
 
@@ -26,9 +27,11 @@ class CcsdsPacket:
             raise ValueError(f"APID out of 11-bit range: {self.apid}")
         if not self.payload:
             raise ValueError("CCSDS payload must be non-empty")
+        if len(self.payload) > MAX_PAYLOAD_SIZE:
+            raise ValueError(f"CCSDS payload exceeds {MAX_PAYLOAD_SIZE} bytes: {len(self.payload)}")
         w0 = ((0 & 0x7) << 13) | ((self.pkt_type & 0x1) << 12) | ((self.sec_hdr & 0x1) << 11) | (self.apid & 0x7FF)
         w1 = (0x3 << 14) | (self.seq_count & 0x3FFF)  # 0x3 = standalone unsegmented packet
-        w2 = (len(self.payload) - 1) & 0xFFFF
+        w2 = len(self.payload) - 1
         return struct.pack(CCSDS_HDR_FMT, w0, w1, w2) + self.payload
 
     @classmethod
@@ -72,7 +75,7 @@ def encrypt_ccsds_payload(key: bytes, nonce: bytes, plaintext: bytes, aad: bytes
 
 
 def decrypt_ccsds_payload(key: bytes, blob: bytes, aad: bytes = b"") -> bytes:
-    if len(blob) < NONCE_SIZE + TAG_SIZE + 1:
+    if len(blob) < NONCE_SIZE + TAG_SIZE:
         raise ValueError("Truncated encrypted payload")
     nonce = blob[:NONCE_SIZE]
     ct = blob[NONCE_SIZE:-TAG_SIZE]
