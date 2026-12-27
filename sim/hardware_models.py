@@ -74,9 +74,11 @@ class Icm42688PHardwareModel:
         a_clip = np.clip(a_noisy, -16.0, 16.0)
         g_clip = np.clip(g_noisy, -2000.0, 2000.0)
 
-        # 16-bit quantization
-        a_quant = np.round(a_clip / self.ACCEL_LSB_G) * self.ACCEL_LSB_G
-        g_quant = np.round(g_clip / self.GYRO_LSB_DPS) * self.GYRO_LSB_DPS
+        # Clamp rounded counts to the signed 16-bit range before converting back.
+        a_counts = np.clip(np.round(a_clip / self.ACCEL_LSB_G), -32768, 32767)
+        g_counts = np.clip(np.round(g_clip / self.GYRO_LSB_DPS), -32768, 32767)
+        a_quant = a_counts * self.ACCEL_LSB_G
+        g_quant = g_counts * self.GYRO_LSB_DPS
         return a_quant, g_quant, saturated
 
 

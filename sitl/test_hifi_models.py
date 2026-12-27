@@ -48,7 +48,7 @@ def test_motor_altitude_compensation_and_tailoff() -> None:
 def test_imu_baro_and_power_recovery_hardware_models() -> None:
     imu = Icm42688PHardwareModel(seed=42)
     a_clip, _, sat = imu.sample(np.array([0.0, 0.0, 28.0]), np.array([0.0, 0.0, 0.0]))
-    assert sat and abs(a_clip[2] - 16.0) < 1e-3
+    assert sat and a_clip[2] == 32767 * imu.ACCEL_LSB_G
 
     baro = Ms5611HardwareModel(seed=42, floor_pa=2500.0)
     p_strat = baro.sample(alt_m=35_000.0, mach=2.0, q_dyn_pa=5000.0)
@@ -62,3 +62,14 @@ def test_imu_baro_and_power_recovery_hardware_models() -> None:
     assert pwr.chute_cda(0.01, 4.2) == 0.0
     assert 0.0 < pwr.chute_cda(0.40, 4.2) < 4.2
     assert pwr.chute_cda(1.20, 4.2) == 4.2
+
+
+def test_imu_quantization_stays_within_signed_16_bit_limits() -> None:
+    imu = Icm42688PHardwareModel(seed=42)
+    accel, gyro, saturated = imu.sample(
+        np.array([28.0, -28.0, 0.0]), np.array([3000.0, -3000.0, 0.0])
+    )
+
+    assert saturated
+    np.testing.assert_array_equal(accel[:2], np.array([32767, -32768]) * imu.ACCEL_LSB_G)
+    np.testing.assert_array_equal(gyro[:2], np.array([32767, -32768]) * imu.GYRO_LSB_DPS)
