@@ -50,7 +50,7 @@ public:
         for (size_t i = 0; i < 3; ++i) {
             const double zem = r_target[i] - (r_enu[i] + v_enu[i] * tg + 0.5 * g_vec[i] * tg * tg);
             const double zev = v_target[i] - (v_enu[i] + g_vec[i] * tg);
-            tgt.accel_cmd_enu[i] = (6.0 / (tg * tg)) * zem - (2.0 / tg) * zev - g_vec[i];
+            tgt.accel_cmd_enu[i] = (6.0 / (tg * tg)) * zem - (2.0 / tg) * zev;
         }
         const double az = std::max(0.5 * G0, tgt.accel_cmd_enu[2]);
         tgt.desired_pitch_rad = std::clamp(std::atan2(tgt.accel_cmd_enu[0], az), -25.0 * DEG2RAD, 25.0 * DEG2RAD);
