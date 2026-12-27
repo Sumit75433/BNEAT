@@ -21,33 +21,58 @@ struct TmrVoteResult {
 
 class FdirManager {
 public:
+    static constexpr uint16_t IMU_FAIL_ABORT_TICKS = 5U;
+
     // Triple Modular Redundancy (TMR) mid-value voter with outlier isolation
     static TmrVoteResult vote_tmr(const std::array<double, 3>& vals, double tol) noexcept {
         TmrVoteResult res{};
-        const double d01 = std::abs(vals[0] - vals[1]);
-        const double d12 = std::abs(vals[1] - vals[2]);
-        const double d02 = std::abs(vals[0] - vals[2]);
-
-        const bool ok01 = d01 <= tol;
-        const bool ok12 = d12 <= tol;
-        const bool ok02 = d02 <= tol;
-
-        if (ok01 && ok12 && ok02) {
-            res.voted_value = (vals[0] + vals[1] + vals[2]) / 3.0;
+        if (!std::isfinite(tol) || tol < 0.0) {
+            res.all_failed = true;
             return res;
         }
+
+        const bool f0 = std::isfinite(vals[0]);
+        const bool f1 = std::isfinite(vals[1]);
+        const bool f2 = std::isfinite(vals[2]);
+
+        const bool ok01 = f0 && f1 && (std::abs(vals[0] - vals[1]) <= tol);
+        const bool ok12 = f1 && f2 && (std::abs(vals[1] - vals[2]) <= tol);
+        const bool ok02 = f0 && f2 && (std::abs(vals[0] - vals[2]) <= tol);
+
+        auto pair_avg = [](double a, double b) noexcept -> double {
+            return a + 0.5 * (b - a);
+        };
+
+        if (ok01 && ok12 && ok02) {
+            res.voted_value = vals[0] + ((vals[1] - vals[0]) + (vals[2] - vals[0])) / 3.0;
+            return res;
+        }
+        // Two-pair overlapping agreement: select the shared median channel
+        if (ok01 && ok02 && !ok12) {
+            res.voted_value = vals[0];
+            return res;
+        }
+        if (ok01 && ok12 && !ok02) {
+            res.voted_value = vals[1];
+            return res;
+        }
+        if (ok02 && ok12 && !ok01) {
+            res.voted_value = vals[2];
+            return res;
+        }
+        // Single-pair agreement: isolate the single outlier channel
         if (ok01 && !ok12 && !ok02) {
-            res.voted_value = 0.5 * (vals[0] + vals[1]);
+            res.voted_value = pair_avg(vals[0], vals[1]);
             res.isolated_channel = 2;
             return res;
         }
         if (ok12 && !ok01 && !ok02) {
-            res.voted_value = 0.5 * (vals[1] + vals[2]);
+            res.voted_value = pair_avg(vals[1], vals[2]);
             res.isolated_channel = 0;
             return res;
         }
         if (ok02 && !ok01 && !ok12) {
-            res.voted_value = 0.5 * (vals[0] + vals[2]);
+            res.voted_value = pair_avg(vals[0], vals[2]);
             res.isolated_channel = 1;
             return res;
         }
@@ -59,12 +84,14 @@ public:
     RecoveryAction evaluate(bool imu_all_failed, bool primary_link_lost,
                             double tilt_deg, uint16_t vbat_mv) noexcept {
         if (imu_all_failed) {
-            ++imu_fail_ticks_;
+            if (imu_fail_ticks_ < IMU_FAIL_ABORT_TICKS) {
+                ++imu_fail_ticks_;
+            }
         } else {
-            imu_fail_ticks_ = 0;
+            imu_fail_ticks_ = 0U;
         }
 
-        if (imu_fail_ticks_ >= 5U || vbat_mv < 6400U) {
+        if (imu_fail_ticks_ >= IMU_FAIL_ABORT_TICKS || vbat_mv < 6400U) {
             last_action_ = RecoveryAction::ABORT_SAFE_RECOVERY;
             return last_action_;
         }
