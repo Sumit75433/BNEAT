@@ -10,11 +10,13 @@ Reaching >30 km ASL (~98,400+ ft) places BNEAT deep in the stratosphere (~99% of
 
 | Parameter | Target Envelope | Software / Architecture Impact |
 | :--- | :--- | :--- |
-| **Target Apogee** | 32–40 km ASL (>30 km margin) | Standard MEMS barometers saturate/lose accuracy above ~20–25 km; apogee detection must rely on IMU + EKF sensor fusion. |
-| **Peak Velocity** | Mach 3.4 – 4.2 | Transonic shock waves (Mach 0.8–1.3) cause false barometric spikes; EKF hard-gates barometer during transonic passage and above 20 km. |
+| **Target Apogee** | 32–45 km ASL (>30 km margin) | Standard MEMS barometers saturate/lose accuracy above ~20–25 km; apogee detection must rely on IMU + EKF sensor fusion. |
+| **Peak Velocity** | Mach 3.4 – 4.8 | Transonic shock waves (Mach 0.8–1.3) cause false barometric spikes; EKF hard-gates barometer during transonic passage and above 20 km. |
+| **Fin Flutter Margin** | $\ge 1.25\times$ | Verified across 6-DOF Monte Carlo dispersions using NACA TN 4197 composite fin model. |
 | **Peak Dynamic Pressure (Max-Q)** | 200 – 400 kPa | Structural & fin-flutter margins must be verified across Monte Carlo wind dispersions. |
 | **Slant Range (Telemetry)** | 40 – 55 km | Requires compact binary framing, CRC-16 integrity, and high-SF LoRa link budget (>15 dB fade margin). |
 | **Recovery Profile** | Dual-Deploy (Drogue @ Apogee, Main @ 500 m AGL) | Keeps downrange drift well inside the 50 km isolated recovery zone while guaranteeing soft touchdown (<7 m/s). |
+
 
 ---
 
@@ -92,7 +94,7 @@ Every downlink packet is a fixed **36-byte** little-endian binary frame designed
 | 2 | 2 | `uint16` | `seq` | Monotonic packet counter |
 | 4 | 4 | `uint32` | `mission_ms` | Milliseconds since liftoff |
 | 8 | 1 | `uint8` | `state` | Flight state enum (0–9) |
-| 9 | 1 | `uint8` | `flags` | Bitmask: armed, baro_gated, pyro_drogue, pyro_main, gps_fix |
+| 9 | 1 | `uint8` | `flags` | Bitmask: `bit 0=BARO_GATED, bit 1=S2_IGN, bit 2=DROGUE, bit 3=MAIN, bit 4=GPS_FIX, bit 5=ARMED, bit 6=SENSOR_FAULT` |
 | 10 | 4 | `float32` | `alt_m` | EKF altitude ASL (m) |
 | 14 | 4 | `float32` | `vel_z_mps` | EKF vertical velocity (m/s) |
 | 18 | 4 | `float32` | `accel_z_g` | Filtered vertical acceleration (g) |

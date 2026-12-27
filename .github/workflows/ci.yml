@@ -24,7 +24,7 @@ jobs:
 
       - name: Strict C++20 header checks (FSW + Firmware Drivers)
         run: |
-          for header in fsw/state_machine.hpp fsw/firmware/{telemetry_codec,sx1262_lora,blackbox_logger}.hpp; do
+          for header in fsw/state_machine.hpp fsw/firmware/{attitude_estimator,telemetry_codec,sx1262_lora,blackbox_logger}.hpp; do
             printf '#include "%s"\n' "$header" |
               g++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only -I . -x c++ -
           done
@@ -34,8 +34,8 @@ jobs:
           python3 -m sitl.run_sitl
           python3 -m sim.six_dof
 
-      - name: Run Phase 4 fault-injection & Python<->C++20 parity suite
-        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py
+      - name: Run Phase 4/5/6 fault-injection, parity & verification suites
+        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py sitl/test_verification_suite.py sitl/test_hifi_models.py
 
       - name: Build & run Phase 5 native HIL loop
         run: |
@@ -56,5 +56,3 @@ jobs:
             -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Os -c \
             fsw/firmware/main_fsw.cpp -o /tmp/main_fsw_m7.o
           arm-none-eabi-size /tmp/main_fsw_m7.o
-
-          
