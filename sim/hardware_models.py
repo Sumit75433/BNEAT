@@ -19,25 +19,52 @@ class MotorModel:
     ignition_ramp_s: float = 0.12
     tailoff_s: float = 0.35
 
+    def __post_init__(self) -> None:
+        if self.burn_time_s <= 0.0:
+            raise ValueError(f"burn_time_s must be > 0, got {self.burn_time_s}")
+        if self.ignition_ramp_s < 0.0 or self.tailoff_s < 0.0:
+            raise ValueError("ignition_ramp_s and tailoff_s must be >= 0")
+        if self.burn_time_s < self.ignition_ramp_s + self.tailoff_s:
+            raise ValueError(
+                f"burn_time_s ({self.burn_time_s}) must be >= "
+                f"ignition_ramp_s + tailoff_s ({self.ignition_ramp_s + self.tailoff_s})"
+            )
+
     def thrust_and_mdot(self, t_burn_s: float, alt_m: float) -> Tuple[float, float]:
         if t_burn_s < 0.0 or t_burn_s > self.burn_time_s:
             return 0.0, 0.0
 
-        # Normalized thrust shape (progressive ramp -> slight regressive plateau -> tail-off)
-        if t_burn_s < self.ignition_ramp_s:
-            shape = t_burn_s / self.ignition_ramp_s
-        elif t_burn_s > (self.burn_time_s - self.tailoff_s):
-            shape = max(0.0, (self.burn_time_s - t_burn_s) / self.tailoff_s)
+        plateau_s = self.burn_time_s - self.ignition_ramp_s - self.tailoff_s
+        p_start = 1.08 if plateau_s > 0.0 else 1.0
+        p_end = 0.92 if plateau_s > 0.0 else 1.0
+
+        # C0-continuous piecewise-linear thrust shape
+        if self.ignition_ramp_s > 0.0 and t_burn_s < self.ignition_ramp_s:
+            shape = p_start * (t_burn_s / self.ignition_ramp_s)
+        elif self.tailoff_s > 0.0 and t_burn_s > (self.burn_time_s - self.tailoff_s):
+            shape = p_end * max(0.0, (self.burn_time_s - t_burn_s) / self.tailoff_s)
+        elif plateau_s > 0.0:
+            frac = (t_burn_s - self.ignition_ramp_s) / plateau_s
+            shape = p_start + (p_end - p_start) * frac
         else:
-            frac = (t_burn_s - self.ignition_ramp_s) / max(0.1, self.burn_time_s - self.ignition_ramp_s - self.tailoff_s)
-            shape = 1.08 - 0.16 * frac
+            shape = 1.0
+
+        # Normalize by exact analytical integral so total SL impulse == avg_sl_thrust_n * burn_time_s
+        # and total propellant burned == prop_mass_kg
+        area_s = (
+            0.5 * p_start * self.ignition_ramp_s
+            + 0.5 * (p_start + p_end) * plateau_s
+            + 0.5 * p_end * self.tailoff_s
+        )
+        norm_shape = shape * (self.burn_time_s / area_s) if area_s > 0.0 else 0.0
 
         p_amb = get_atmosphere(alt_m).pressure_pa
         p_sl = 101325.0
         # Exact nozzle pressure-thrust altitude gain: Ae * (P_SL - P_amb)
-        f_alt_gain = self.nozzle_exit_area_m2 * max(0.0, p_sl - p_amb) * (1.0 if shape > 0.15 else shape / 0.15)
-        thrust_n = self.avg_sl_thrust_n * shape + f_alt_gain
-        mdot_kgps = (self.prop_mass_kg / self.burn_time_s) * shape
+        alt_scale = 1.0 if shape > 0.15 else (shape / 0.15)
+        f_alt_gain = self.nozzle_exit_area_m2 * max(0.0, p_sl - p_amb) * alt_scale
+        thrust_n = self.avg_sl_thrust_n * norm_shape + f_alt_gain
+        mdot_kgps = (self.prop_mass_kg / self.burn_time_s) * norm_shape
         return thrust_n, mdot_kgps
 
 
@@ -74,11 +101,9 @@ class Icm42688PHardwareModel:
         a_clip = np.clip(a_noisy, -16.0, 16.0)
         g_clip = np.clip(g_noisy, -2000.0, 2000.0)
 
-        # Clamp rounded counts to the signed 16-bit range before converting back.
-        a_counts = np.clip(np.round(a_clip / self.ACCEL_LSB_G), -32768, 32767)
-        g_counts = np.clip(np.round(g_clip / self.GYRO_LSB_DPS), -32768, 32767)
-        a_quant = a_counts * self.ACCEL_LSB_G
-        g_quant = g_counts * self.GYRO_LSB_DPS
+        # 16-bit quantization
+        a_quant = np.round(a_clip / self.ACCEL_LSB_G) * self.ACCEL_LSB_G
+        g_quant = np.round(g_clip / self.GYRO_LSB_DPS) * self.GYRO_LSB_DPS
         return a_quant, g_quant, saturated
 
 
