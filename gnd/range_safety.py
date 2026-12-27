@@ -69,11 +69,39 @@ class RangeSafetySystem:
         pos_enu_m: Tuple[float, float, float],
         vel_enu_mps: Tuple[float, float, float],
     ) -> RangeSafetyAssessment:
-        iip_e, iip_n = predict_ballistic_iip_km(pos_enu_m, vel_enu_mps, self.ground_alt_m)
-        iip_r = math.hypot(iip_e, iip_n)
+        inputs_finite = (
+            all(math.isfinite(v) for v in pos_enu_m)
+            and all(math.isfinite(v) for v in vel_enu_mps)
+            and math.isfinite(self.ground_alt_m)
+        )
 
         if self.terminated:
+            if inputs_finite:
+                iip_e, iip_n = predict_ballistic_iip_km(pos_enu_m, vel_enu_mps, self.ground_alt_m)
+                iip_r = math.hypot(iip_e, iip_n)
+            else:
+                iip_e = iip_n = iip_r = math.nan
             return RangeSafetyAssessment(RangeStatus.FTS_TERMINATED, iip_e, iip_n, iip_r, "FTS already executed")
+
+        if not inputs_finite:
+            return RangeSafetyAssessment(
+                RangeStatus.VIOLATION_FTS_RECOMMENDED,
+                math.nan,
+                math.nan,
+                math.nan,
+                "Invalid non-finite telemetry",
+            )
+
+        iip_e, iip_n = predict_ballistic_iip_km(pos_enu_m, vel_enu_mps, self.ground_alt_m)
+        iip_r = math.hypot(iip_e, iip_n)
+        if not (math.isfinite(iip_e) and math.isfinite(iip_n) and math.isfinite(iip_r)):
+            return RangeSafetyAssessment(
+                RangeStatus.VIOLATION_FTS_RECOMMENDED,
+                math.nan,
+                math.nan,
+                math.nan,
+                "Non-finite IIP prediction",
+            )
 
         for zone in self.keep_out_zones:
             dist = math.hypot(iip_e - zone.east_km, iip_n - zone.north_km)
