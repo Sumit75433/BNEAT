@@ -20,8 +20,13 @@ class DeterministicScheduler {
 public:
     using TaskFn = void(*)() noexcept;
 
+    // Half the 32-bit unsigned range (~2,147 s) so unsigned subtraction stays wrap-safe
+    static constexpr uint32_t MAX_PERIOD_US = 0x7FFF'FFFFU;
+
     bool register_task(TaskFn fn, uint32_t period_us, uint32_t budget_us) noexcept {
-        if (count_ >= MaxTasks || fn == nullptr || period_us == 0U) return false;
+        if (count_ >= MaxTasks || fn == nullptr || period_us == 0U || period_us > MAX_PERIOD_US) {
+            return false;
+        }
         tasks_[count_] = fn;
         stats_[count_] = RtTaskStats{period_us, budget_us, 0U, 0U, 0U, 0U, 0U};
         ++count_;
@@ -33,10 +38,11 @@ public:
     void tick(ClockFn&& micros_now) noexcept {
         for (size_t i = 0; i < count_; ++i) {
             const uint32_t t0 = micros_now();
-            if (stats_[i].run_count == 0U || (t0 - stats_[i].last_run_us) >= stats_[i].period_us) {
+            const uint32_t elapsed_us = static_cast<uint32_t>(t0 - stats_[i].last_run_us);
+            if (stats_[i].run_count == 0U || elapsed_us >= stats_[i].period_us) {
                 stats_[i].last_run_us = t0;
                 tasks_[i]();
-                const uint32_t exec_us = micros_now() - t0;
+                const uint32_t exec_us = static_cast<uint32_t>(micros_now() - t0);
                 stats_[i].last_exec_us = exec_us;
                 if (exec_us > stats_[i].wcet_us) stats_[i].wcet_us = exec_us;
                 if (exec_us > stats_[i].budget_us) ++stats_[i].deadline_misses;
