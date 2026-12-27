@@ -31,6 +31,8 @@
 </p>
 
 ---
+#PLEASE READ SECURITY.md 
+---
 
 ## 01 — PROJECT OVERVIEW
 
