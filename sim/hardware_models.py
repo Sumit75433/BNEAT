@@ -34,14 +34,16 @@ class MotorModel:
         if t_burn_s < 0.0 or t_burn_s > self.burn_time_s:
             return 0.0, 0.0
 
-        plateau_s = self.burn_time_s - self.ignition_ramp_s - self.tailoff_s
+        raw_plateau_s = self.burn_time_s - self.ignition_ramp_s - self.tailoff_s
+        plateau_s = 0.0 if raw_plateau_s <= 1e-9 * max(1.0, self.burn_time_s) else raw_plateau_s
         p_start = 1.08 if plateau_s > 0.0 else 1.0
         p_end = 0.92 if plateau_s > 0.0 else 1.0
+        t_tailoff_start = self.ignition_ramp_s + plateau_s
 
         # C0-continuous piecewise-linear thrust shape
         if self.ignition_ramp_s > 0.0 and t_burn_s < self.ignition_ramp_s:
             shape = p_start * (t_burn_s / self.ignition_ramp_s)
-        elif self.tailoff_s > 0.0 and t_burn_s > (self.burn_time_s - self.tailoff_s):
+        elif self.tailoff_s > 0.0 and t_burn_s > t_tailoff_start:
             shape = p_end * max(0.0, (self.burn_time_s - t_burn_s) / self.tailoff_s)
         elif plateau_s > 0.0:
             frac = (t_burn_s - self.ignition_ramp_s) / plateau_s
@@ -98,12 +100,12 @@ class Icm42688PHardwareModel:
         g_noisy = g_true + np.array([self.rng.gauss(0.0, 0.06) for _ in range(3)])
 
         saturated = bool(np.any(np.abs(a_noisy) >= 15.98))
-        a_clip = np.clip(a_noisy, -16.0, 16.0)
-        g_clip = np.clip(g_noisy, -2000.0, 2000.0)
 
-        # 16-bit quantization
-        a_quant = np.round(a_clip / self.ACCEL_LSB_G) * self.ACCEL_LSB_G
-        g_quant = np.round(g_clip / self.GYRO_LSB_DPS) * self.GYRO_LSB_DPS
+        # Signed 16-bit ADC quantization & clamp to [-32768, 32767] counts
+        a_counts = np.clip(np.round(a_noisy / self.ACCEL_LSB_G), -32768, 32767)
+        g_counts = np.clip(np.round(g_noisy / self.GYRO_LSB_DPS), -32768, 32767)
+        a_quant = a_counts * self.ACCEL_LSB_G
+        g_quant = g_counts * self.GYRO_LSB_DPS
         return a_quant, g_quant, saturated
 
 
