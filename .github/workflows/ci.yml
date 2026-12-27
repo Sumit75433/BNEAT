@@ -35,8 +35,8 @@ jobs:
           python3 -m sitl.run_sitl
           python3 -m sim.six_dof
 
-      - name: Run Phase 4/5 fault-injection, parity & verification suites
-        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py sitl/test_verification_suite.py
+      - name: Run Phase 4/5/6 fault-injection, parity & verification suites
+        run: pytest -v sitl/fault_injection.py sitl/test_cpp_parity.py sitl/test_verification_suite.py sitl/test_hifi_models.py
 
       - name: Build & run Phase 5 native HIL loop
         run: |
