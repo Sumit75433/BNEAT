@@ -77,27 +77,27 @@ def compute_aero(
     comp_factor = (1.0 + 0.144 * m * m) ** (-0.65)
     cd_friction = cf_incomp * comp_factor * (spec.wetted_area_m2 / spec.ref_area_m2)
 
-    # 2. Nose & fin transonic/supersonic wave drag
+    # 2. Nose & fin transonic/supersonic wave drag (C0-continuous at M=0.80 and M=1.10)
     fineness = spec.nose_length_m / spec.diameter_m
     tc = spec.fin_thickness_m / spec.fin_root_chord_m
     fin_area_ratio = (
         spec.num_fins * 0.5 * (spec.fin_root_chord_m + spec.fin_tip_chord_m) * spec.fin_semispan_m
     ) / spec.ref_area_m2
 
+    def _supersonic_wave_drag(mach_val: float) -> float:
+        beta_val = math.sqrt(max(0.20, mach_val * mach_val - 1.0))
+        cd_nose_sup = (1.0 / (fineness ** 2)) * (1.2 + 0.6 / beta_val)
+        cd_fin_sup = (4.0 * (tc ** 2) / beta_val) * fin_area_ratio
+        return cd_nose_sup + cd_fin_sup
+
     if m < 0.80:
         cd_wave = 0.0
     elif m < 1.10:
-        # Smooth transonic drag-divergence rise
         u = (m - 0.80) / 0.30
         s = u * u * (3.0 - 2.0 * u)
-        peak_nose = 0.55 / (fineness ** 1.6)
-        peak_fin = 2.2 * (tc ** 2) * fin_area_ratio
-        cd_wave = s * (peak_nose + peak_fin)
+        cd_wave = s * _supersonic_wave_drag(1.10)
     else:
-        beta = math.sqrt(max(0.20, m * m - 1.0))
-        cd_nose_sup = (1.0 / (fineness ** 2)) * (1.2 + 0.6 / beta)
-        cd_fin_sup = (4.0 * (tc ** 2) / beta) * fin_area_ratio
-        cd_wave = cd_nose_sup + cd_fin_sup
+        cd_wave = _supersonic_wave_drag(m)
 
     # 3. Base drag (reduced ~65% when motor exhaust plume fills the base recirculation zone)
     if m < 1.0:
@@ -123,26 +123,29 @@ def compute_aero(
         / (1.0 + math.sqrt(1.0 + (2.0 * mid_chord_len / (spec.fin_root_chord_m + spec.fin_tip_chord_m)) ** 2))
     )
 
-    # Subsonic -> Supersonic fin lift-slope & chordwise CP shift (25% -> 50% MAC)
+    # Subsonic -> Supersonic fin lift-slope & chordwise CP shift (C0-continuous at M=0.85 and M=1.25)
+    scale_085 = 1.0 / math.sqrt(max(0.25, 1.0 - 0.85 * 0.85))
+    scale_125 = max(0.35, min(1.35, (4.0 / math.sqrt(1.25 * 1.25 - 1.0)) / (2.0 * math.pi) * 1.45))
+
     if m < 0.85:
         mach_scale = 1.0 / math.sqrt(max(0.25, 1.0 - m * m))
         mac_frac = 0.25
     elif m <= 1.25:
         u = (m - 0.85) / 0.40
-        mach_scale = 1.55 - 0.25 * u
+        mach_scale = scale_085 + (scale_125 - scale_085) * u
         mac_frac = 0.25 + 0.25 * u
     else:
         beta = math.sqrt(m * m - 1.0)
-        # Ackeret supersonic lift slope ratio relative to subsonic 2*pi
         mach_scale = max(0.35, min(1.35, (4.0 / beta) / (2.0 * math.pi) * 1.45))
         mac_frac = 0.50
 
     cn_fins = cn_fins_sub * mach_scale
     cr, ct = spec.fin_root_chord_m, spec.fin_tip_chord_m
+    mac = (2.0 / 3.0) * (cr + ct - (cr * ct) / (cr + ct))
     x_cp_fin = (
         spec.fin_x_le_m
         + (spec.fin_sweep_m / 3.0) * (cr + 2.0 * ct) / (cr + ct)
-        + mac_frac * (cr + ct - (cr * ct) / (cr + ct))
+        + mac_frac * mac
     )
 
     cn_alpha = cn_nose + cn_fins
